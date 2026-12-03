@@ -5,11 +5,14 @@ use std::path::Path;
 
 use based_desktop::app::launch;
 use based_desktop::db::Tokio;
-use based_desktop::project::open::complete_project_switch_in_window;
+use based_desktop::project::open::{
+    complete_project_switch_in_window, request_close_project_in_window,
+};
 use based_desktop::storage;
 use based_desktop::workspace::boot::WorkspaceEnv;
 use based_desktop::workspace::tabs::{SessionScope, SessionSnapshot, SessionTab};
 use based_desktop::workspace::{QueryEditorInit, TabSpec, Workspaces};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext, px, size};
 
@@ -172,4 +175,50 @@ fn a_window_saves_its_placement_for_its_project(cx: &mut TestAppContext) {
     let saved = load(a.path(), cx).expect("A's placement");
     assert_eq!(saved.get_bounds().size, size(px(1200.), px(800.)));
     assert!(load(b.path(), cx).is_none(), "B never had a window");
+}
+
+#[gpui_kit::test]
+fn a_close_request_waiting_on_a_dialog_does_not_close_the_next_project(cx: &mut TestAppContext) {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let env_b = project_env(b.path());
+    init_app(cx, &env_b.personal_root);
+    let (win, _ws) = open_window(cx, project_env(a.path()));
+    let root = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            Workspaces::project(win.window_id(), cx).and_then(|p| p.root().map(ToOwned::to_owned))
+        })
+    };
+
+    // Close Project is asked for while a dialog is open, so it waits.
+    cx.update_window(win, |_, window, cx| {
+        window.open_dialog(cx, |dialog, _, _| dialog);
+        request_close_project_in_window(cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+    let (a_root, b_root) = (
+        a.path().canonicalize().unwrap(),
+        b.path().canonicalize().unwrap(),
+    );
+    assert_eq!(root(cx), Some(a_root), "still waiting");
+
+    // The window moves to another project before the dialog goes away.
+    let root_b = b.path().to_path_buf();
+    cx.update_window(win, |_, window, cx| {
+        complete_project_switch_in_window(root_b, window, cx);
+        window.close_all_dialogs(cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+    cx.update_window(win, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    settle(cx);
+
+    assert_eq!(
+        root(cx),
+        Some(b_root),
+        "the request was for the old project"
+    );
 }

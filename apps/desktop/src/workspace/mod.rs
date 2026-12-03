@@ -27,7 +27,7 @@ mod pending_ops;
 mod project_integration;
 mod render;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Arc;
 use std::time::Duration;
@@ -132,9 +132,21 @@ pub struct Workspace {
 pub(crate) enum QueuedDialog {
     /// Close the window (quit flow, see `app::quit`).
     Quit,
-    /// Switch this window to the project at the path.
-    SwitchProject(PathBuf),
-    CloseProject,
+    /// Switch this window from project `from` to the project at `to`.
+    SwitchProject { from: Option<PathBuf>, to: PathBuf },
+    /// Close project `from`.
+    CloseProject { from: PathBuf },
+}
+
+impl QueuedDialog {
+    /// The project the request was made in, for requests that act on one.
+    fn project(&self) -> Option<Option<&Path>> {
+        match self {
+            Self::Quit => None,
+            Self::SwitchProject { from, .. } => Some(from.as_deref()),
+            Self::CloseProject { from } => Some(Some(from)),
+        }
+    }
 }
 
 /// Which request to keep when another arrives: quitting wins; otherwise the
@@ -152,15 +164,23 @@ impl Workspace {
     }
 
     /// Show the queued dialog, if any. A project switch or close stays queued
-    /// while another dialog is open; a quit request is dropped then (see `app::quit`).
+    /// while another dialog is open, and is dropped once the window's project has
+    /// changed; a quit request is dropped while another dialog is open (see `app::quit`).
     pub(crate) fn show_queued_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.queued_dialog.take() else {
             return;
         };
+        let current = Workspaces::project(self.window_id, cx).and_then(ProjectState::root);
+        if dialog.project().is_some_and(|from| from != current) {
+            // Asked for in a project this window no longer has open.
+            return;
+        }
         let shown = match &dialog {
             QueuedDialog::Quit => show_queued_quit(self, window, cx),
-            QueuedDialog::SwitchProject(root) => show_queued_switch(self, root.clone(), window, cx),
-            QueuedDialog::CloseProject => show_queued_close(self, window, cx),
+            QueuedDialog::SwitchProject { to, .. } => {
+                show_queued_switch(self, to.clone(), window, cx)
+            }
+            QueuedDialog::CloseProject { .. } => show_queued_close(self, window, cx),
         };
         if !shown {
             self.queue_dialog(dialog);
@@ -678,29 +698,43 @@ impl Focusable for Workspace {
 
 #[cfg(test)]
 mod queued_dialog_tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::{QueuedDialog, merge_queued};
 
     #[test]
     fn quit_wins_and_newer_requests_replace_older() {
-        let switch = |p: &str| QueuedDialog::SwitchProject(PathBuf::from(p));
-        assert_eq!(
-            merge_queued(None, QueuedDialog::CloseProject),
-            QueuedDialog::CloseProject
-        );
-        assert_eq!(
-            merge_queued(Some(QueuedDialog::CloseProject), switch("/b")),
-            switch("/b")
-        );
+        let switch = |p: &str| QueuedDialog::SwitchProject {
+            from: None,
+            to: PathBuf::from(p),
+        };
+        let close = || QueuedDialog::CloseProject {
+            from: PathBuf::from("/p"),
+        };
+        assert_eq!(merge_queued(None, close()), close());
+        assert_eq!(merge_queued(Some(close()), switch("/b")), switch("/b"));
         assert_eq!(merge_queued(Some(switch("/a")), switch("/b")), switch("/b"));
         assert_eq!(
-            merge_queued(Some(QueuedDialog::Quit), QueuedDialog::CloseProject),
+            merge_queued(Some(QueuedDialog::Quit), close()),
             QueuedDialog::Quit
         );
         assert_eq!(
             merge_queued(Some(switch("/a")), QueuedDialog::Quit),
             QueuedDialog::Quit
         );
+    }
+
+    #[test]
+    fn project_requests_remember_their_project() {
+        let close = QueuedDialog::CloseProject {
+            from: PathBuf::from("/p"),
+        };
+        assert_eq!(close.project(), Some(Some(Path::new("/p"))));
+        let switch = QueuedDialog::SwitchProject {
+            from: None,
+            to: PathBuf::from("/b"),
+        };
+        assert_eq!(switch.project(), Some(None));
+        assert_eq!(QueuedDialog::Quit.project(), None);
     }
 }

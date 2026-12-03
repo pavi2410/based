@@ -45,8 +45,14 @@ pub fn request_close_project_in_window(cx: &mut App) {
     // Always queue onto the next render. Popup-menu / palette clicks often have
     // no `active_window()`, so completing here would silently no-op when there
     // are no live connections (the path that skips the confirm dialog).
+    let Some(from) = Workspaces::active_project(cx)
+        .and_then(ProjectState::root)
+        .map(Path::to_path_buf)
+    else {
+        return;
+    };
     ws.update(cx, |workspace, cx| {
-        workspace.queue_dialog(QueuedDialog::CloseProject);
+        workspace.queue_dialog(QueuedDialog::CloseProject { from });
         cx.notify();
     });
 }
@@ -99,8 +105,11 @@ pub fn request_open_project_in_window(root: PathBuf, cx: &mut App) {
         return;
     }
     if switch_needs_confirm(&ws, cx) {
+        let from = Workspaces::active_project(cx)
+            .and_then(ProjectState::root)
+            .map(Path::to_path_buf);
         ws.update(cx, |workspace, cx| {
-            workspace.queue_dialog(QueuedDialog::SwitchProject(root));
+            workspace.queue_dialog(QueuedDialog::SwitchProject { from, to: root });
             cx.notify();
         });
         return;

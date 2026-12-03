@@ -34,6 +34,17 @@ fn sandbox() -> &'static PathBuf {
     })
 }
 
+/// `key` behind the platform's primary modifier, matching the app's bindings:
+/// ⌘ on macOS, Ctrl elsewhere.
+pub fn primary(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{modifier}-{key}")
+}
+
 /// Initialise app globals over `personal_root` with isolated prefs and metadata store.
 pub fn init_app(cx: &mut TestAppContext, personal_root: &Path) {
     let dir = sandbox().clone();

@@ -11,7 +11,8 @@ use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
 
 use crate::common::strip::{open_tab, specs};
 use crate::common::{
-    connect_sqlite, connect_sqlite_and_open, info, open_workspace, seed_sqlite, settle, wait_until,
+    connect_sqlite, connect_sqlite_and_open, info, open_workspace, primary, seed_sqlite, settle,
+    wait_until,
 };
 
 /// Number of distinct tab panels (see `one_manager_entry_per_panel` for why not `tabs.len()`).
@@ -118,7 +119,7 @@ fn closing_last_tab_respawns_home(cx: &mut TestAppContext) {
 fn cmd_w_closes_active_tab(cx: &mut TestAppContext) {
     let (win, ws) = open_workspace(cx);
     open_tab(win, &ws, info("a"), cx);
-    cx.update_window(win, |_, window, cx| window.press("cmd-w", cx))
+    cx.update_window(win, |_, window, cx| window.press(&primary("w"), cx))
         .unwrap();
     settle(cx);
     assert_eq!(tab_count(&ws, cx), 1);

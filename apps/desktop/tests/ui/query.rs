@@ -11,7 +11,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
 
 use crate::common::{
-    connect_sqlite, connect_sqlite_tagged, open_workspace, seed_sqlite, settle, wait_until,
+    connect_sqlite, connect_sqlite_tagged, open_workspace, primary, seed_sqlite, settle, wait_until,
 };
 
 const SEED: &[&str] = &[
@@ -304,12 +304,7 @@ fn replacing_the_query_is_undoable_and_marks_the_tab_dirty(cx: &mut TestAppConte
     );
     assert!(ws.read_with(cx, |ws, cx| ws.has_dirty_tabs(cx)));
 
-    let undo = if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    };
-    cx.simulate_keystrokes(ed.win, undo);
+    cx.simulate_keystrokes(ed.win, &primary("z"));
     settle(cx);
     assert_eq!(
         ed.panel.read_with(cx, |p, cx| p.current_sql(cx)),

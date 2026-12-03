@@ -49,7 +49,7 @@ pub fn activate_window(window: WindowId, cx: &mut App) {
 fn open_workspace_window(env: WorkspaceEnv, cx: &mut App) -> anyhow::Result<()> {
     let bounds = saved_placement(&env, cx)
         .or_else(|| cascaded_bounds(cx))
-        .unwrap_or_else(|| WindowBounds::centered(size(px(1280.0), px(800.0)), cx));
+        .unwrap_or_else(|| WindowBounds::centered(None, size(px(1280.0), px(800.0)), cx));
     gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(bounds),

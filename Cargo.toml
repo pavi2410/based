@@ -18,7 +18,7 @@ resolver = "3"
 # GPUI Kit pins matching GPUI (`gpui-pre`) + component/base/assets. Desktop lists
 # this crate only — never GPUI itself. See https://gpui-kit.com/docs/installation/
 [workspace.dependencies]
-gpui-kit = { version = "0.9", features = ["tree-sitter-sql", "tree-sitter-javascript"] }
+gpui-kit = { version = "0.12", features = ["tree-sitter-sql", "tree-sitter-javascript"] }
 
 # Common third-party
 anyhow = "1"
@@ -80,7 +80,7 @@ taffy = { opt-level = 3 }
 resvg = { opt-level = 3 }
 usvg = { opt-level = 3 }
 tiny-skia = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
 cosmic-text = { opt-level = 3 }
 swash = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }

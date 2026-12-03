@@ -248,7 +248,7 @@ pub fn open_about(cx: &mut App) {
     }
     let opened = gpui_kit::open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::centered(about_window_size(), cx)),
+            window_bounds: Some(WindowBounds::centered(None, about_window_size(), cx)),
             titlebar: Some(titled_titlebar("About Based")),
             is_resizable: false,
             is_minimizable: false,

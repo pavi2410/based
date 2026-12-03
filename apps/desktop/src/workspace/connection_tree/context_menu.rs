@@ -222,23 +222,6 @@ fn structure_supported(engine: EngineKind, kind: ObjectKind) -> bool {
     }
 }
 
-fn conn_id_at(tree: &WeakEntity<ConnectionTree>, idx: usize, cx: &App) -> Option<ConnectionId> {
-    let tree = tree.upgrade()?;
-    let registry = tree.read(cx).registry.read(cx);
-    registry
-        .connections()
-        .get(idx)
-        .map(|e| e.read(cx).id.clone())
-}
-
-fn connection_idx(tree: &ConnectionTree, conn_id: &ConnectionId, cx: &App) -> Option<usize> {
-    tree.registry
-        .read(cx)
-        .connections()
-        .iter()
-        .position(|e| e.read(cx).id == *conn_id)
-}
-
 /// Shared New Query / Refresh / copy / Disconnect items.
 ///
 /// `include_new_window` is for the tree context menu only; the status-bar chip skips it.
@@ -260,9 +243,7 @@ pub(crate) fn connection_actions_menu(
                 move |_, _, cx| {
                     if let Some(tree_ent) = tree.upgrade() {
                         tree_ent.update(cx, |tree, cx| {
-                            if let Some(idx) = connection_idx(tree, &conn_id, cx) {
-                                tree.open_new_query(idx, cx);
-                            }
+                            tree.open_new_query(&conn_id, cx);
                         });
                     }
                 }
@@ -309,9 +290,7 @@ pub(crate) fn connection_actions_menu(
                     move |_, _, cx| {
                         if let Some(tree_ent) = tree.upgrade() {
                             tree_ent.update(cx, |tree, cx| {
-                                if let Some(idx) = connection_idx(tree, &conn_id, cx) {
-                                    tree.refresh_connection(idx, cx);
-                                }
+                                tree.refresh_connection(&conn_id, cx);
                             });
                         }
                     }
@@ -339,9 +318,7 @@ pub(crate) fn connection_actions_menu(
                     move |_, _, cx| {
                         if let Some(tree_ent) = tree.upgrade() {
                             tree_ent.update(cx, |tree, cx| {
-                                if let Some(idx) = connection_idx(tree, &conn_id, cx) {
-                                    tree.disconnect_at(idx, cx);
-                                }
+                                tree.disconnect(&conn_id, cx);
                             });
                         }
                     }
@@ -353,7 +330,7 @@ pub(crate) fn connection_actions_menu(
 }
 
 pub(crate) fn connection_context_menu(
-    idx: usize,
+    conn_id: ConnectionId,
     engine: EngineKind,
     is_connected: bool,
     tree: WeakEntity<ConnectionTree>,
@@ -362,29 +339,17 @@ pub(crate) fn connection_context_menu(
 ) -> PopupMenu {
     if let Some(tree_ent) = tree.upgrade() {
         tree_ent.update(cx, |tree, cx| {
-            tree.selected_connection = Some(idx);
+            tree.selected_connection = Some(conn_id.clone());
             cx.notify();
         });
     }
-
-    let Some(conn_id) = tree.upgrade().and_then(|tree_ent| {
-        tree_ent
-            .read(cx)
-            .registry
-            .read(cx)
-            .connections()
-            .get(idx)
-            .map(|entry| entry.read(cx).id.clone())
-    }) else {
-        return menu;
-    };
 
     connection_actions_menu(conn_id, engine, is_connected, tree, menu, true)
 }
 
 /// Connection-wide refresh; per-schema invalidation is future work.
 pub(crate) fn schema_context_menu(
-    conn_idx: usize,
+    conn_id: ConnectionId,
     schema_name: String,
     expanded: bool,
     is_connected: bool,
@@ -394,7 +359,7 @@ pub(crate) fn schema_context_menu(
 ) -> PopupMenu {
     if let Some(tree_ent) = tree.upgrade() {
         tree_ent.update(cx, |tree, cx| {
-            tree.selected_connection = Some(conn_idx);
+            tree.selected_connection = Some(conn_id.clone());
             cx.notify();
         });
     }
@@ -408,9 +373,10 @@ pub(crate) fn schema_context_menu(
                 .icon(IconName::RefreshCw)
                 .on_click({
                     let tree = tree_menu.clone();
+                    let conn_id = conn_id.clone();
                     move |_, _, cx| {
                         if let Some(tree_ent) = tree.upgrade() {
-                            tree_ent.update(cx, |tree, cx| tree.refresh_connection(conn_idx, cx));
+                            tree_ent.update(cx, |tree, cx| tree.refresh_connection(&conn_id, cx));
                         }
                     }
                 }),
@@ -430,16 +396,7 @@ pub(crate) fn schema_context_menu(
                 move |_, _, cx| {
                     if let Some(tree_ent) = tree.upgrade() {
                         tree_ent.update(cx, |t, cx| {
-                            let Some(conn_id) = t
-                                .registry
-                                .read(cx)
-                                .connections()
-                                .get(conn_idx)
-                                .map(|e| e.read(cx).id.clone())
-                            else {
-                                return;
-                            };
-                            t.toggle_schema_expanded(conn_id, schema_name.clone(), cx);
+                            t.toggle_schema_expanded(conn_id.clone(), schema_name.clone(), cx);
                         });
                     }
                 }
@@ -448,7 +405,7 @@ pub(crate) fn schema_context_menu(
 }
 
 pub(crate) fn object_context_menu(
-    conn_idx: usize,
+    conn_id: ConnectionId,
     object: DbObject,
     engine: EngineKind,
     is_connected: bool,
@@ -459,7 +416,7 @@ pub(crate) fn object_context_menu(
     let object_name = object.display_name();
     if let Some(tree_ent) = tree.upgrade() {
         tree_ent.update(cx, |tree, cx| {
-            tree.selected_connection = Some(conn_idx);
+            tree.selected_connection = Some(conn_id.clone());
             tree.selected_object = Some(object_name.clone());
             cx.notify();
         });
@@ -473,10 +430,11 @@ pub(crate) fn object_context_menu(
             .on_click({
                 let tree = tree_menu.clone();
                 let object = object_data.clone();
+                let conn_id = conn_id.clone();
                 move |_, _, cx| {
                     if let Some(tree_ent) = tree.upgrade() {
                         tree_ent.update(cx, |tree, cx| {
-                            tree.open_data_tab(object.clone(), conn_idx, cx)
+                            tree.open_data_tab(object.clone(), &conn_id, cx)
                         });
                     }
                 }
@@ -490,10 +448,11 @@ pub(crate) fn object_context_menu(
                 .icon(svg(ICON_COLUMNS))
                 .on_click({
                     let tree = tree_menu.clone();
+                    let conn_id = conn_id.clone();
                     move |_, _, cx| {
                         if let Some(tree_ent) = tree.upgrade() {
                             tree_ent.update(cx, |tree, cx| {
-                                tree.open_structure_tab(object_struct.clone(), conn_idx, cx);
+                                tree.open_structure_tab(object_struct.clone(), &conn_id, cx);
                             });
                         }
                     }
@@ -501,7 +460,8 @@ pub(crate) fn object_context_menu(
         );
     }
 
-    if is_connected && let Some(conn_id) = conn_id_at(&tree, conn_idx, cx) {
+    if is_connected {
+        let conn_id = conn_id.clone();
         let text = format!(
             "Tell me about the {} `{}`: what it holds and how to query it well.",
             object.kind.label(),
@@ -531,11 +491,12 @@ pub(crate) fn object_context_menu(
     menu
 }
 
-/// Whether the connection at `conn_idx` is in the Connected state.
-pub(crate) fn connection_is_connected(tree: &ConnectionTree, conn_idx: usize, cx: &App) -> bool {
-    tree.registry
-        .read(cx)
-        .connections()
-        .get(conn_idx)
+/// Whether the connection `conn_id` is in the Connected state.
+pub(crate) fn connection_is_connected(
+    tree: &ConnectionTree,
+    conn_id: &ConnectionId,
+    cx: &App,
+) -> bool {
+    tree.entry(conn_id, cx)
         .is_some_and(|e| matches!(e.read(cx).state, ConnectionState::Connected(_)))
 }

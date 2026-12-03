@@ -85,8 +85,13 @@ impl ConnectionTree {
     }
 
     /// Reconnect to another database; the saved profile on disk is left untouched.
-    pub(crate) fn switch_database(&mut self, idx: usize, db: String, cx: &mut Context<Self>) {
-        let Some(ent) = self.registry.read(cx).connections().get(idx).cloned() else {
+    pub(crate) fn switch_database(
+        &mut self,
+        conn_id: &ConnectionId,
+        db: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         let mut config = ent.read(cx).config.clone();
@@ -124,7 +129,7 @@ impl ConnectionTree {
         let tree = cx.entity().clone();
         cx.spawn(async move |_, cx| {
             let result = task.await;
-            cx.update(|app| finish_connection_open(result, ent, tree, idx, label, engine, app));
+            cx.update(|app| finish_connection_open(result, ent, tree, conn_id, label, engine, app));
         })
         .detach();
     }
@@ -136,8 +141,9 @@ pub(crate) fn database_selector(
     tree_entity: WeakEntity<ConnectionTree>,
     cx: &gpui_kit::App,
 ) -> Option<AnyElement> {
-    let idx = tree.selected_connection?;
-    let entry = tree.registry.read(cx).connections().get(idx)?.read(cx);
+    let conn_id = tree.selected_connection.clone()?;
+    let entry_ent = tree.entry(&conn_id, cx)?;
+    let entry = entry_ent.read(cx);
     let engine = entry.engine();
     let current = current_database(&entry.config)?;
     let databases = tree.conn_states.get(&entry.id)?.databases.clone();
@@ -173,6 +179,7 @@ pub(crate) fn database_selector(
                     .dropdown_menu(move |menu, _window, _cx| {
                         databases.iter().fold(menu, |menu, db| {
                             let tree = tree_entity.clone();
+                            let conn_id = conn_id.clone();
                             let value = db.clone();
                             menu.item(
                                 PopupMenuItem::new(display_name(engine, db))
@@ -181,7 +188,7 @@ pub(crate) fn database_selector(
                                         if let Some(ent) = tree.upgrade() {
                                             let value = value.clone();
                                             ent.update(cx, |t, cx| {
-                                                t.switch_database(idx, value, cx)
+                                                t.switch_database(&conn_id, value, cx)
                                             });
                                         }
                                     }),

@@ -26,11 +26,10 @@ pub(crate) fn connection_header(
     tree_entity: WeakEntity<ConnectionTree>,
     cx: &App,
 ) -> Option<AnyElement> {
-    let idx = tree.selected_connection?;
+    let conn_id = tree.selected_connection.clone()?;
     let row = build_connection_rows(tree, cx)
         .into_iter()
-        .find(|r| r.idx == idx)?;
-    let conn_id = tree.selected_connection_id(cx)?;
+        .find(|r| r.id == conn_id)?;
     let theme = cx.theme();
     let muted = theme.muted_foreground;
 
@@ -57,6 +56,8 @@ pub(crate) fn connection_header(
     let edit_failed_id = conn_id.clone();
     let refresh_tree = tree_entity.clone();
     let connect_tree = tree_entity.clone();
+    let refresh_id = conn_id.clone();
+    let connect_id = conn_id.clone();
     let menu_tree = tree_entity;
     let edit_id = conn_id.clone();
     let menu_id = conn_id;
@@ -106,7 +107,9 @@ pub(crate) fn connection_header(
                                 .tooltip("Refresh catalog")
                                 .on_click(move |_, _, cx| {
                                     if let Some(ent) = refresh_tree.upgrade() {
-                                        ent.update(cx, |t, cx| t.refresh_connection(idx, cx));
+                                        ent.update(cx, |t, cx| {
+                                            t.refresh_connection(&refresh_id, cx)
+                                        });
                                     }
                                 }),
                         )
@@ -171,7 +174,7 @@ pub(crate) fn connection_header(
                                 .on_click(move |_, window, cx| {
                                     if let Some(ent) = connect_tree.upgrade() {
                                         ent.update(cx, |t, cx| {
-                                            t.on_connection_row_clicked(idx, window, cx)
+                                            t.on_connection_row_clicked(&connect_id, window, cx)
                                         });
                                     }
                                 }),

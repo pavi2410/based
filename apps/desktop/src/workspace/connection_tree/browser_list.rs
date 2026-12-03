@@ -16,7 +16,7 @@ use gpui_kit::{
     SharedString, Task, WeakEntity, Window, div, prelude::*, px,
 };
 
-use crate::connection::EngineKind;
+use crate::connection::{ConnectionId, EngineKind};
 use crate::widgets::empty_state::empty_state;
 use crate::widgets::list_row::{SchemaRowStyle, schema_object_row};
 use crate::widgets::{
@@ -43,17 +43,17 @@ pub(crate) enum BrowserRow {
         /// Work in flight: render the text pulsing and follow it with skeleton rows.
         busy: bool,
         /// Connection whose failed object load the row offers to retry.
-        retry: Option<usize>,
+        retry: Option<ConnectionId>,
     },
     /// Placeholder row shown under a busy status while objects load.
     Skeleton { depth: u32, index: usize },
     Schema {
-        conn_idx: usize,
+        conn_id: ConnectionId,
         name: SharedString,
         expanded: bool,
     },
     Object {
-        conn_idx: usize,
+        conn_id: ConnectionId,
         object: DbObject,
         depth: u32,
         bare_label: bool,
@@ -98,31 +98,20 @@ impl BrowserListDelegate {
 
     pub(crate) fn rebuild(&mut self, tree: &ConnectionTree, cx: &App) {
         let q = self.query.trim().to_lowercase();
-        let Some(sel) = tree.selected_connection else {
+        let Some(sel) = tree.selected_connection.clone() else {
             self.rows.clear();
             self.selected_index = None;
             return;
         };
         let Some(conn) = build_connection_rows(tree, cx)
             .into_iter()
-            .find(|c| c.idx == sel)
+            .find(|c| c.id == sel)
         else {
             self.rows.clear();
             self.selected_index = None;
             return;
         };
-
-        let conn_id = tree
-            .registry
-            .read(cx)
-            .connections()
-            .get(conn.idx)
-            .map(|e| e.read(cx).id.clone());
-        let Some(conn_id) = conn_id else {
-            self.rows.clear();
-            self.selected_index = None;
-            return;
-        };
+        let conn_id = conn.id.clone();
 
         let mut rows = Vec::new();
         let status = match &conn.link {
@@ -148,15 +137,15 @@ impl BrowserListDelegate {
                         .into(),
                         depth: DEPTH_SCHEMA,
                         busy: false,
-                        retry: Some(conn.idx),
+                        retry: Some(conn.id.clone()),
                     });
                 }
                 ConnCache::Ready(objects) => match conn.engine {
                     EngineKind::Postgres => {
-                        push_postgres_rows(conn.idx, objects, st, &q, &mut rows);
+                        push_postgres_rows(&conn.id, objects, st, &q, &mut rows);
                     }
                     _ => {
-                        push_kind_rows(conn.idx, objects, &q, &mut rows, false);
+                        push_kind_rows(&conn.id, objects, &q, &mut rows, false);
                     }
                 },
             }
@@ -189,7 +178,7 @@ impl BrowserListDelegate {
 }
 
 fn push_postgres_rows(
-    conn_idx: usize,
+    conn_id: &ConnectionId,
     objects: &[DbObject],
     state: &ConnState,
     q: &str,
@@ -215,7 +204,7 @@ fn push_postgres_rows(
             || expanded_schemas.contains(&schema_name);
 
         child_rows.push(BrowserRow::Schema {
-            conn_idx,
+            conn_id: conn_id.clone(),
             name: schema_section.name.clone(),
             expanded: schema_expanded,
         });
@@ -230,7 +219,7 @@ fn push_postgres_rows(
             for object in objects {
                 if q.is_empty() || schema_hit || object_matches_query(&object, q) {
                     child_rows.push(BrowserRow::Object {
-                        conn_idx,
+                        conn_id: conn_id.clone(),
                         object,
                         depth: DEPTH_KIND,
                         bare_label: true,
@@ -243,7 +232,7 @@ fn push_postgres_rows(
 }
 
 fn push_kind_rows(
-    conn_idx: usize,
+    conn_id: &ConnectionId,
     objects: &[DbObject],
     q: &str,
     child_rows: &mut Vec<BrowserRow>,
@@ -258,7 +247,7 @@ fn push_kind_rows(
     let child_matches = !items.is_empty();
     for object in items {
         child_rows.push(BrowserRow::Object {
-            conn_idx,
+            conn_id: conn_id.clone(),
             object,
             depth: DEPTH_SCHEMA,
             bare_label,
@@ -305,13 +294,13 @@ impl RenderOnce for BrowserRowItem {
                 skeleton_row(index, depth, &indent, cx).into_any_element()
             }
             BrowserRow::Schema {
-                conn_idx,
+                conn_id,
                 name,
                 expanded,
-            } => schema_row_element(conn_idx, name, expanded, self.tree, &indent, cx)
+            } => schema_row_element(conn_id, name, expanded, self.tree, &indent, cx)
                 .into_any_element(),
             BrowserRow::Object {
-                conn_idx,
+                conn_id,
                 object,
                 depth,
                 bare_label,
@@ -321,19 +310,14 @@ impl RenderOnce for BrowserRowItem {
                     .tree
                     .upgrade()
                     .and_then(|tree| {
-                        tree.read(cx)
-                            .registry
-                            .read(cx)
-                            .connections()
-                            .get(conn_idx)
-                            .map(|e| {
-                                let entry = e.read(cx);
-                                (entry.config.engine(), matches!(entry.state, Connected(_)))
-                            })
+                        tree.read(cx).entry(&conn_id, cx).map(|e| {
+                            let entry = e.read(cx);
+                            (entry.config.engine(), matches!(entry.state, Connected(_)))
+                        })
                     })
                     .unwrap_or((EngineKind::Postgres, false));
                 object_row_element(
-                    conn_idx,
+                    conn_id,
                     object,
                     bare_label,
                     depth,
@@ -390,7 +374,7 @@ fn status_row(
 /// A failed-load status row with a Retry button that refetches the catalog.
 fn retry_status_row(
     row: AnyElement,
-    conn_idx: usize,
+    conn_id: ConnectionId,
     tree: WeakEntity<ConnectionTree>,
     _cx: &App,
 ) -> AnyElement {
@@ -398,13 +382,13 @@ fn retry_status_row(
         .child(row)
         .child(
             div().pl(px(SIDEBAR_INSET)).pb(px(4.0)).child(
-                Button::new(SharedString::from(format!("catalog-retry-{conn_idx}")))
+                Button::new(SharedString::from(format!("catalog-retry-{conn_id}")))
                     .small()
                     .outline()
                     .label("Retry")
                     .on_click(move |_, _, cx| {
                         if let Some(tree) = tree.upgrade() {
-                            tree.update(cx, |tree, cx| tree.refresh_connection(conn_idx, cx));
+                            tree.update(cx, |tree, cx| tree.refresh_connection(&conn_id, cx));
                         }
                     }),
             ),
@@ -435,7 +419,7 @@ fn skeleton_row(
 }
 
 fn schema_row_element(
-    conn_idx: usize,
+    conn_id: ConnectionId,
     name: SharedString,
     expanded: bool,
     tree: WeakEntity<ConnectionTree>,
@@ -443,11 +427,12 @@ fn schema_row_element(
     cx: &mut App,
 ) -> impl IntoElement {
     let tree_chevron = tree.clone();
+    let chevron_conn = conn_id.clone();
     let schema_name = name.to_string();
     let schema_menu_name = schema_name.clone();
     let schema_key = {
         let mut hasher = DefaultHasher::new();
-        conn_idx.hash(&mut hasher);
+        conn_id.hash(&mut hasher);
         name.hash(&mut hasher);
         hasher.finish()
     };
@@ -464,16 +449,7 @@ fn schema_row_element(
             cx.stop_propagation();
             if let Some(ent) = tree_chevron.upgrade() {
                 ent.update(cx, |t, cx| {
-                    let Some(conn_id) = t
-                        .registry
-                        .read(cx)
-                        .connections()
-                        .get(conn_idx)
-                        .map(|e| e.read(cx).id.clone())
-                    else {
-                        return;
-                    };
-                    t.toggle_schema_expanded(conn_id, schema_name.clone(), cx);
+                    t.toggle_schema_expanded(chevron_conn.clone(), schema_name.clone(), cx);
                 });
             }
         });
@@ -481,14 +457,14 @@ fn schema_row_element(
     let tree_menu = tree.clone();
     let is_connected = tree
         .upgrade()
-        .map(|t| connection_is_connected(t.read(cx), conn_idx, cx))
+        .map(|t| connection_is_connected(t.read(cx), &conn_id, cx))
         .unwrap_or(false);
 
     h_flex()
         .w_full()
         .context_menu(move |menu, _window, cx| {
             schema_context_menu(
-                conn_idx,
+                conn_id.clone(),
                 schema_menu_name.clone(),
                 expanded,
                 is_connected,
@@ -522,7 +498,7 @@ fn object_row_key(object: &DbObject) -> u64 {
 
 #[allow(clippy::too_many_arguments)]
 fn object_row_element(
-    conn_idx: usize,
+    conn_id: ConnectionId,
     object: DbObject,
     bare_label: bool,
     depth: u32,
@@ -552,7 +528,7 @@ fn object_row_element(
         .w_full()
         .context_menu(move |menu, _window, cx| {
             object_context_menu(
-                conn_idx,
+                conn_id.clone(),
                 object_menu.clone(),
                 engine,
                 is_connected,
@@ -633,12 +609,12 @@ impl ListDelegate for BrowserListDelegate {
     ) {
         self.selected_index = ix;
         let selected = ix.and_then(|i| match self.row_at(i) {
-            Some(BrowserRow::Object { conn_idx, .. }) => Some(*conn_idx),
+            Some(BrowserRow::Object { conn_id, .. }) => Some(conn_id.clone()),
             _ => None,
         });
         self.tree.update(cx, |tree, cx| {
-            if let Some(idx) = selected {
-                tree.selected_connection = Some(idx);
+            if let Some(conn_id) = selected {
+                tree.selected_connection = Some(conn_id);
             }
             cx.notify();
         });
@@ -655,11 +631,11 @@ impl ListDelegate for BrowserListDelegate {
             return;
         };
         if let Some(BrowserRow::Object {
-            object, conn_idx, ..
+            object, conn_id, ..
         }) = self.row_at(ix).cloned()
         {
             self.tree.update(cx, |tree, cx| {
-                tree.selected_connection = Some(conn_idx);
+                tree.selected_connection = Some(conn_id);
                 tree.on_object_clicked(object, window, cx);
             });
         }

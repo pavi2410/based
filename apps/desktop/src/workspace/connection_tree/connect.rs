@@ -1,8 +1,8 @@
 use gpui_kit::{App, Context, Entity, Window};
 
 use crate::connection::{
-    ConnectError, ConnectionEntry, ConnectionState, EngineKind, OpenedConnection, open_connection,
-    opened_into_any,
+    ConnectError, ConnectionEntry, ConnectionId, ConnectionState, EngineKind, OpenedConnection,
+    open_connection, opened_into_any,
 };
 
 use super::ConnectionTree;
@@ -11,23 +11,22 @@ use super::notify;
 impl ConnectionTree {
     pub(crate) fn on_connection_row_clicked(
         &mut self,
-        idx: usize,
+        conn_id: &ConnectionId,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selected_connection = Some(idx);
+        let Some(conn_ent) = self.entry(conn_id, cx) else {
+            return;
+        };
+        self.selected_connection = Some(conn_id.clone());
         self.selected_object = None;
         self.content_rail_expanded = true;
-        let conn_ent = match self.registry.read(cx).connections().get(idx) {
-            Some(e) => e.clone(),
-            None => return,
-        };
 
         match conn_ent.read(cx).state {
             ConnectionState::Connecting => return,
             ConnectionState::Connected(_) => {
                 // Already open: just show its catalog. Tabs stay as they are.
-                self.set_connection_expanded(idx, true, cx);
+                self.set_connection_expanded(conn_id, true, cx);
                 cx.notify();
                 return;
             }
@@ -43,7 +42,7 @@ impl ConnectionTree {
         cx.notify();
 
         let tree = cx.entity().clone();
-        let idx_for_pending = idx;
+        let pending_id = conn_id.clone();
         let conn_label = conn_ent.read(cx).label.clone();
         let conn_engine = config.engine();
         let task = open_connection(config, cx);
@@ -55,7 +54,7 @@ impl ConnectionTree {
                     result,
                     conn_ent,
                     tree,
-                    idx_for_pending,
+                    pending_id,
                     conn_label,
                     conn_engine,
                     app,
@@ -70,7 +69,7 @@ pub(super) fn finish_connection_open(
     result: Result<OpenedConnection, ConnectError>,
     conn_ent: Entity<ConnectionEntry>,
     tree: Entity<ConnectionTree>,
-    idx_for_pending: usize,
+    pending_id: ConnectionId,
     conn_label: String,
     conn_engine: EngineKind,
     app: &mut App,
@@ -103,8 +102,8 @@ pub(super) fn finish_connection_open(
     }
     tree.update(app, |tree, ecx| {
         if matches!(conn_ent.read(ecx).state, ConnectionState::Connected(_)) {
-            tree.set_connection_expanded(idx_for_pending, true, ecx);
-            tree.pending_open_connection = Some(idx_for_pending);
+            tree.set_connection_expanded(&pending_id, true, ecx);
+            tree.pending_open_connection = Some(pending_id);
         }
         ecx.notify();
     });

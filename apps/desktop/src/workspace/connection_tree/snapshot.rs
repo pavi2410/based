@@ -4,11 +4,12 @@ use gpui_kit::{App, Context, Window};
 
 use super::ConnectionTree;
 use super::types::DbObject;
+use crate::connection::ConnectionId;
 
 /// What the catalog pane currently shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CatalogSnapshot {
-    pub selected: Option<usize>,
+    pub selected: Option<ConnectionId>,
     /// "Loading objects…", "Not connected", … when no objects are listed.
     pub status: Option<String>,
     pub objects: Vec<DbObject>,
@@ -24,15 +25,24 @@ impl ConnectionTree {
                 (d.visible_objects(), d.status())
             });
         CatalogSnapshot {
-            selected: self.selected_connection,
+            selected: self.selected_connection.clone(),
             status,
             objects,
         }
     }
 
-    /// Click the rail icon for connection `idx`.
+    /// Click the rail icon at position `idx` (rail order), as a user would.
     pub fn click_connection(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.on_connection_row_clicked(idx, window, cx);
+        let Some(id) = self
+            .registry
+            .read(cx)
+            .connections()
+            .get(idx)
+            .map(|e| e.read(cx).id.clone())
+        else {
+            return;
+        };
+        self.on_connection_row_clicked(&id, window, cx);
     }
 
     /// Click the visible object called `name` (as a row click would).

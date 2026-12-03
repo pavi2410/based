@@ -14,11 +14,11 @@ const REDIS_KEY_LIMIT: usize = 2000;
 impl ConnectionTree {
     pub(crate) fn load_objects_for_connection(
         &mut self,
-        idx: usize,
+        conn_id: &ConnectionId,
         ac: AnyConnection,
         cx: &mut Context<Self>,
     ) {
-        let Some(ent) = self.registry.read(cx).connections().get(idx).cloned() else {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         let (engine, conn_id) = {

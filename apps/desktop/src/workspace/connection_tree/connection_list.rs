@@ -2,7 +2,8 @@ use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::{App, Hsla, SharedString};
 
 use crate::connection::{
-    AnyConnection, ConnectionConfig, ConnectionOrigin, ConnectionState, EngineKind, Environment,
+    AnyConnection, ConnectionConfig, ConnectionId, ConnectionOrigin, ConnectionState, EngineKind,
+    Environment,
 };
 
 use super::ConnectionTree;
@@ -29,6 +30,8 @@ impl Link {
 
 #[derive(Clone)]
 pub(crate) struct ConnectionRow {
+    pub(crate) id: ConnectionId,
+    /// Position in this frame's list; only for element ids, never kept across frames.
     pub(crate) idx: usize,
     pub(crate) conn_label: SharedString,
     pub(crate) engine: EngineKind,
@@ -113,6 +116,7 @@ pub(crate) fn build_connection_rows(tree: &ConnectionTree, cx: &App) -> Vec<Conn
         .map(|(idx, ent)| {
             let entry = ent.read(cx);
             ConnectionRow {
+                id: entry.id.clone(),
                 idx,
                 conn_label: entry.label.as_str().to_string().into(),
                 engine: entry.config.engine(),

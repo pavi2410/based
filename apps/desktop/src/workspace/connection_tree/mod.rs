@@ -47,11 +47,12 @@ use types::ConnState;
 pub struct ConnectionTree {
     pub registry: Entity<ConnectionRegistry>,
     conn_states: HashMap<ConnectionId, ConnState>,
-    pub(crate) selected_connection: Option<usize>,
+    /// Held by id: the registry reorders (project connections sort first) on reload.
+    pub(crate) selected_connection: Option<ConnectionId>,
     pub(crate) selected_object: Option<String>,
     pub(crate) browser_list: Option<Entity<ListState<browser_list::BrowserListDelegate>>>,
     object_list_epoch: u64,
-    pending_open_connection: Option<usize>,
+    pending_open_connection: Option<ConnectionId>,
     pub(crate) catalog_search_open: bool,
     pub(crate) queries_search_open: bool,
     pub(crate) catalog_collapsed: bool,
@@ -63,19 +64,22 @@ pub struct ConnectionTree {
 
 impl ConnectionTree {
     pub(crate) fn queue_open_connected(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
-        let idx = self
-            .registry
-            .read(cx)
-            .connections()
-            .iter()
-            .position(|e| e.read(cx).id == *conn_id);
-        let Some(idx) = idx else {
+        if self.entry(conn_id, cx).is_none() {
             return;
-        };
-        self.selected_connection = Some(idx);
+        }
+        self.selected_connection = Some(conn_id.clone());
         self.content_rail_expanded = true;
-        self.pending_open_connection = Some(idx);
+        self.pending_open_connection = Some(conn_id.clone());
         cx.notify();
+    }
+
+    /// The live registry entry for `id`, wherever it sits in the list now.
+    pub(crate) fn entry(&self, id: &ConnectionId, cx: &App) -> Option<Entity<ConnectionEntry>> {
+        self.registry.read(cx).get(id, cx).cloned()
+    }
+
+    pub(crate) fn is_selected(&self, id: &ConnectionId) -> bool {
+        self.selected_connection.as_ref() == Some(id)
     }
 
     pub fn new(registry: Entity<ConnectionRegistry>, cx: &mut Context<Self>) -> Self {
@@ -86,11 +90,15 @@ impl ConnectionTree {
             }
             RegistryEvent::Removed(id) => {
                 this.conn_states.remove(id);
-                this.selected_connection = None;
-                this.selected_object = None;
+                if this.pending_open_connection.as_ref() == Some(id) {
+                    this.pending_open_connection = None;
+                }
+                if this.is_selected(id) {
+                    this.selected_connection = None;
+                    this.selected_object = None;
+                    this.content_rail_expanded = false;
+                }
                 this.bump_object_list_epoch(cx);
-                this.pending_open_connection = None;
-                this.content_rail_expanded = false;
                 cx.notify();
             }
         })
@@ -128,39 +136,33 @@ impl ConnectionTree {
 
     pub(crate) fn set_connection_expanded(
         &mut self,
-        idx: usize,
+        conn_id: &ConnectionId,
         expanded: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(conn_id) = self
-            .registry
-            .read(cx)
-            .connections()
-            .get(idx)
-            .map(|e| e.read(cx).id.clone())
-        else {
-            return;
-        };
-        if expanded && self.conn_states.contains_key(&conn_id) {
-            self.maybe_load_schema_for_connection(idx, cx);
+        if expanded && self.conn_states.contains_key(conn_id) {
+            self.maybe_load_schema_for_connection(conn_id, cx);
         }
     }
 
-    pub(crate) fn maybe_load_schema_for_connection(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let Some(ent) = self.registry.read(cx).connections().get(idx).cloned() else {
+    pub(crate) fn maybe_load_schema_for_connection(
+        &mut self,
+        conn_id: &ConnectionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         let entry = ent.read(cx);
-        let conn_id = entry.id.clone();
         if self
             .conn_states
-            .get(&conn_id)
+            .get(conn_id)
             .is_some_and(|s| s.cache().should_skip_load())
         {
             return;
         }
         if let ConnectionState::Connected(ac) = &entry.state {
-            self.load_objects_for_connection(idx, ac.clone(), cx);
+            self.load_objects_for_connection(conn_id, ac.clone(), cx);
         }
     }
 
@@ -179,34 +181,33 @@ impl ConnectionTree {
         self.bump_object_list_epoch(cx);
     }
 
-    pub(crate) fn open_new_query(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let Some(ent) = self.registry.read(cx).connections().get(idx) else {
+    pub(crate) fn open_new_query(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
+        if self.entry(conn_id, cx).is_none() {
             return;
-        };
-        let conn_id = ent.read(cx).id.clone();
-        cx.emit(TreeEvent::OpenTab(TabSpec::blank_query_editor(conn_id)));
+        }
+        cx.emit(TreeEvent::OpenTab(TabSpec::blank_query_editor(
+            conn_id.clone(),
+        )));
     }
 
     /// Clears cached schema objects and refetches when the connection is open.
-    pub(crate) fn refresh_connection(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let Some(ent) = self.registry.read(cx).connections().get(idx).cloned() else {
+    pub(crate) fn refresh_connection(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         let entry = ent.read(cx);
-        let conn_id = entry.id.clone();
-        if let Some(st) = self.conn_states.get_mut(&conn_id) {
+        if let Some(st) = self.conn_states.get_mut(conn_id) {
             st.cache_mut().invalidate();
         }
         if let ConnectionState::Connected(ac) = &entry.state {
-            self.load_objects_for_connection(idx, ac.clone(), cx);
+            self.load_objects_for_connection(conn_id, ac.clone(), cx);
         } else {
             self.bump_object_list_epoch(cx);
         }
     }
 
-    pub(crate) fn disconnect_at(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let ent = self.registry.read(cx).connections().get(idx).cloned();
-        let Some(ent) = ent else {
+    pub(crate) fn disconnect(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         ent.update(cx, |e, cx| {
@@ -220,14 +221,10 @@ impl ConnectionTree {
         cx.notify();
     }
 
+    /// Drop the selection once its connection is gone from the registry.
     pub(crate) fn ensure_selected_connection(&mut self, cx: &App) {
-        let n = self.registry.read(cx).connections().len();
-        if n == 0 {
-            self.selected_connection = None;
-            return;
-        }
-        if let Some(idx) = self.selected_connection
-            && idx >= n
+        if let Some(id) = &self.selected_connection
+            && self.entry(id, cx).is_none()
         {
             self.selected_connection = None;
         }
@@ -316,21 +313,16 @@ impl ConnectionTree {
 
     pub fn selected_connection_entry(&self, cx: &gpui_kit::App) -> Option<Entity<ConnectionEntry>> {
         self.selected_connection
-            .and_then(|idx| self.registry.read(cx).connections().get(idx).cloned())
+            .as_ref()
+            .and_then(|id| self.entry(id, cx))
     }
 
     /// Select a connection in the sidebar without opening its workspace (session restore).
     pub fn focus_connection_by_id(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
-        let Some(idx) = self
-            .registry
-            .read(cx)
-            .connections()
-            .iter()
-            .position(|e| e.read(cx).id == *conn_id)
-        else {
+        if self.entry(conn_id, cx).is_none() {
             return;
-        };
-        self.selected_connection = Some(idx);
+        }
+        self.selected_connection = Some(conn_id.clone());
         self.selected_object = None;
         self.content_rail_expanded = true;
         self.bump_object_list_epoch(cx);
@@ -344,22 +336,22 @@ impl ConnectionTree {
         cx: &mut Context<Self>,
     ) {
         self.selected_object = Some(object.display_name());
-        let Some(idx) = self.selected_connection else {
+        let Some(conn_id) = self.selected_connection.clone() else {
             return;
         };
-        self.open_data_tab(object, idx, cx);
+        self.open_data_tab(object, &conn_id, cx);
         cx.notify();
     }
 
     pub(crate) fn open_data_tab(
         &mut self,
         object: DbObject,
-        conn_idx: usize,
+        conn_id: &ConnectionId,
         cx: &mut Context<Self>,
     ) {
-        self.selected_connection = Some(conn_idx);
+        self.selected_connection = Some(conn_id.clone());
         self.selected_object = Some(object.display_name());
-        let Some(ent) = self.registry.read(cx).connections().get(conn_idx).cloned() else {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         let ac = match &ent.read(cx).state {
@@ -375,7 +367,7 @@ impl ConnectionTree {
                         filter: None,
                     }));
                 }
-                _ => self.emit_object_info_tab(object, conn_idx, cx),
+                _ => self.emit_object_info_tab(object, conn_id, cx),
             },
             Some(AnyConnection::Postgres(_)) => match object.kind {
                 ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView => {
@@ -385,7 +377,7 @@ impl ConnectionTree {
                         filter: None,
                     }));
                 }
-                _ => self.emit_object_info_tab(object, conn_idx, cx),
+                _ => self.emit_object_info_tab(object, conn_id, cx),
             },
             Some(AnyConnection::MongoDB(_)) => {
                 if matches!(object.kind, ObjectKind::Collection) {
@@ -395,7 +387,7 @@ impl ConnectionTree {
                         filter: None,
                     }));
                 } else {
-                    self.emit_object_info_tab(object, conn_idx, cx);
+                    self.emit_object_info_tab(object, conn_id, cx);
                 }
             }
             Some(AnyConnection::Redis(_)) => {
@@ -414,12 +406,12 @@ impl ConnectionTree {
     pub(crate) fn open_structure_tab(
         &mut self,
         object: DbObject,
-        conn_idx: usize,
+        conn_id: &ConnectionId,
         cx: &mut Context<Self>,
     ) {
-        self.selected_connection = Some(conn_idx);
+        self.selected_connection = Some(conn_id.clone());
         self.selected_object = Some(object.display_name());
-        let Some(ent) = self.registry.read(cx).connections().get(conn_idx).cloned() else {
+        let Some(ent) = self.entry(conn_id, cx) else {
             return;
         };
         if !matches!(ent.read(cx).state, ConnectionState::Connected(_)) {
@@ -442,13 +434,14 @@ impl ConnectionTree {
         self.open_inspector_tab(object, conn_id, cx);
     }
 
-    fn emit_object_info_tab(&mut self, object: DbObject, conn_idx: usize, cx: &mut Context<Self>) {
-        let Some(ent) = self.registry.read(cx).connections().get(conn_idx).cloned() else {
-            return;
-        };
-        let conn_id = ent.read(cx).id.clone();
+    fn emit_object_info_tab(
+        &mut self,
+        object: DbObject,
+        conn_id: &ConnectionId,
+        cx: &mut Context<Self>,
+    ) {
         cx.emit(TreeEvent::OpenTab(TabSpec::ObjectInfo {
-            conn_id,
+            conn_id: conn_id.clone(),
             object: object.object_ref(),
             kind: object.kind,
         }));
@@ -469,30 +462,28 @@ impl ConnectionTree {
 
 impl Render for ConnectionTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(idx) = self.pending_open_connection.take() {
-            let ac = if let Some(ent) = self.registry.read(cx).connections().get(idx) {
-                match &ent.read(cx).state {
+        if let Some(conn_id) = self.pending_open_connection.take() {
+            let ac = self
+                .entry(&conn_id, cx)
+                .and_then(|ent| match &ent.read(cx).state {
                     ConnectionState::Connected(ac) => Some(ac.clone()),
                     _ => None,
-                }
-            } else {
-                None
-            };
+                });
             if let Some(ac) = ac {
-                self.open_connected_workspace(idx, &ac, window, cx);
+                self.open_connected_workspace(&conn_id, &ac, window, cx);
             }
         }
 
         self.ensure_selected_connection(cx);
-        if let Some(idx) = self.selected_connection {
-            self.maybe_load_schema_for_connection(idx, cx);
+        if let Some(conn_id) = self.selected_connection.clone() {
+            self.maybe_load_schema_for_connection(&conn_id, cx);
         }
         self.ensure_search_inputs(window, cx);
 
         let tree_entity = cx.entity().downgrade();
         let rail = icon_rail::render_icon_rail(
             tree_entity.clone(),
-            self.selected_connection,
+            self.selected_connection.clone(),
             self.content_rail_expanded,
             connection_list::build_rail_items(self, cx),
             cx,

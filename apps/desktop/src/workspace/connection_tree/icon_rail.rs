@@ -13,7 +13,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, div, prelude::*, px,
 };
 
-use crate::connection::{ConnectionOrigin, EngineKind, Environment};
+use crate::connection::{ConnectionId, ConnectionOrigin, EngineKind, Environment};
 use crate::widgets::engine_icon;
 use crate::widgets::motion;
 use crate::workspace::Workspaces;
@@ -26,7 +26,7 @@ pub(crate) const ICON_RAIL_WIDTH: f32 = 48.0;
 
 pub(crate) fn render_icon_rail(
     tree: WeakEntity<ConnectionTree>,
-    selected: Option<usize>,
+    selected: Option<ConnectionId>,
     content_expanded: bool,
     rows: Vec<RailItem>,
     cx: &App,
@@ -51,7 +51,7 @@ pub(crate) fn render_icon_rail(
                 .children(rows.into_iter().map(|item| match item {
                     RailItem::Divider => rail_divider(cx).into_any_element(),
                     RailItem::Connection(row) => {
-                        rail_icon(row, selected, tree.clone(), cx).into_any_element()
+                        rail_icon(row, selected.as_ref(), tree.clone(), cx).into_any_element()
                     }
                 }))
                 .child(
@@ -105,12 +105,14 @@ fn rail_divider(cx: &App) -> impl IntoElement {
 
 fn rail_icon(
     row: ConnectionRow,
-    selected: Option<usize>,
+    selected: Option<&ConnectionId>,
     tree: WeakEntity<ConnectionTree>,
     cx: &App,
 ) -> impl IntoElement {
     let idx = row.idx;
-    let is_selected = selected == Some(idx);
+    let is_selected = selected == Some(&row.id);
+    let click_id = row.id.clone();
+    let menu_id = row.id.clone();
     let tree_click = tree.clone();
     let tree_menu = tree;
     let state_text = match &row.link {
@@ -169,11 +171,20 @@ fn rail_icon(
         })
         .on_click(move |_, window, cx| {
             if let Some(ent) = tree_click.upgrade() {
-                ent.update(cx, |t, cx| t.on_connection_row_clicked(idx, window, cx));
+                ent.update(cx, |t, cx| {
+                    t.on_connection_row_clicked(&click_id, window, cx)
+                });
             }
         })
         .context_menu(move |menu, _window, cx| {
-            connection_context_menu(idx, engine, is_connected, tree_menu.clone(), menu, cx)
+            connection_context_menu(
+                menu_id.clone(),
+                engine,
+                is_connected,
+                tree_menu.clone(),
+                menu,
+                cx,
+            )
         })
         .child(engine_icon(engine))
         .when_some(row.environment, |d, env| {

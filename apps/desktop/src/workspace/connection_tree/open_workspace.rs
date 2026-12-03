@@ -1,6 +1,6 @@
 use gpui_kit::{Context, Window};
 
-use crate::connection::AnyConnection;
+use crate::connection::{AnyConnection, ConnectionId};
 use crate::workspace::Workspaces;
 use crate::workspace::tabs::inbox;
 
@@ -12,20 +12,20 @@ impl ConnectionTree {
     /// connection come back on their own instead.
     pub(crate) fn open_connected_workspace(
         &mut self,
-        idx: usize,
+        conn_id: &ConnectionId,
         ac: &AnyConnection,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(conn_ent) = self.registry.read(cx).connections().get(idx).cloned() else {
+        if self.entry(conn_id, cx).is_none() {
             return;
-        };
-        let conn_id = conn_ent.read(cx).id.clone();
+        }
+        let conn_id = conn_id.clone();
 
-        self.selected_connection = Some(idx);
+        self.selected_connection = Some(conn_id.clone());
         self.selected_object = None;
-        self.set_connection_expanded(idx, true, cx);
-        self.load_objects_for_connection(idx, ac.clone(), cx);
+        self.set_connection_expanded(&conn_id, true, cx);
+        self.load_objects_for_connection(&conn_id, ac.clone(), cx);
 
         // This tree's own window: connects finish in the background, maybe while
         // another window has focus.

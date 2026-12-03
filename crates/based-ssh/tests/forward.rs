@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use based_core::{SshEndpoint, SshTunnelConfig};
 use based_ssh::open_tunnel_with_known_hosts;
-use rand_core::OsRng;
 use russh::keys::known_hosts::learn_known_hosts_path;
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
-use russh::server::{Auth, Config, Msg, Server as _, Session};
-use russh::{Channel, server};
+use russh::server::{
+    Auth, ChannelOpenHandle, Config, Msg, Server as _, Session, VerifiedPublicKey,
+};
+use russh::{Channel, ChannelOpenFailure, server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -38,9 +39,9 @@ impl server::Handler for Handler {
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        public_key: &PublicKey,
+        key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        if public_key == &self.client_pubkey {
+        if key.public_key == &self.client_pubkey {
             Ok(Auth::Accept)
         } else {
             Ok(Auth::reject())
@@ -54,16 +55,20 @@ impl server::Handler for Handler {
         port_to_connect: u32,
         _originator_address: &str,
         _originator_port: u32,
+        reply: ChannelOpenHandle,
         _session: &mut Session,
-    ) -> Result<bool, Self::Error> {
-        let mut dest = TcpStream::connect((host_to_connect, port_to_connect as u16))
-            .await
-            .map_err(|_| russh::Error::Disconnect)?;
+    ) -> Result<(), Self::Error> {
+        let Ok(mut dest) = TcpStream::connect((host_to_connect, port_to_connect as u16)).await
+        else {
+            reply.reject(ChannelOpenFailure::ConnectFailed).await;
+            return Ok(());
+        };
+        reply.accept().await;
         tokio::spawn(async move {
             let mut stream = channel.into_stream();
             let _ = copy_bidirectional(&mut dest, &mut stream).await;
         });
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -97,8 +102,8 @@ async fn start_ssh(server_key: PrivateKey, client_pubkey: PublicKey) -> u16 {
 
 #[tokio::test]
 async fn unknown_host_key_is_rejected() {
-    let client_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-    let server_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let client_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let server_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let ssh_port = start_ssh(server_key, client_key.public_key().clone()).await;
     let dir = tempfile::tempdir().unwrap();
     let key_path = dir.path().join("id_ed25519");
@@ -131,8 +136,8 @@ async fn unknown_host_key_is_rejected() {
 #[tokio::test]
 async fn forwards_bytes_through_local_port() {
     let echo_port = start_echo().await;
-    let client_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-    let server_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let client_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let server_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let server_pub = server_key.public_key().clone();
     let ssh_port = start_ssh(server_key, client_key.public_key().clone()).await;
 

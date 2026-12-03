@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use based_core::{Secret, SshTunnelConfig};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, load_secret_key};
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key};
 use russh::{
     Channel, client,
     keys::agent::client::{AgentClient, AgentStream},
@@ -29,8 +29,17 @@ impl client::Handler for ClientHandler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &PublicKey,
+        server_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        // known_hosts `@cert-authority` lines aren't checked, so a host
+        // certificate can't be trusted; only plain host keys are accepted.
+        let server_public_key = match server_key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => key,
+            PublicKeyOrCertificate::Certificate(_) => bail!(
+                "SSH tunnel: host {} presented a host certificate, which is not supported",
+                self.host
+            ),
+        };
         let verified = match &self.known_hosts {
             Some(path) => check_known_hosts_path(&self.host, self.port, server_public_key, path),
             None => check_known_hosts(&self.host, self.port, server_public_key),
@@ -198,13 +207,15 @@ async fn authenticate_with_agent(
     {
         // `connect_env` is Unix-only (SSH_AUTH_SOCK). Prefer OpenSSH's agent
         // named pipe, then Pageant.
-        //
-        // russh 0.54: `connect_named_pipe` returns Result, but `connect_pageant`
-        // returns `AgentClient` (not Result) — do not call `with_context` on it.
         match AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
             Ok(mut agent) => try_agent_identities(session, user, &mut agent).await,
             Err(openssh_err) => {
-                let mut agent = AgentClient::connect_pageant().await;
+                let mut agent = AgentClient::connect_pageant().await.with_context(|| {
+                    format!(
+                        "SSH tunnel: OpenSSH agent unavailable ({openssh_err}); \
+                         could not connect to Pageant"
+                    )
+                })?;
                 try_agent_identities(session, user, &mut agent)
                     .await
                     .with_context(|| {
@@ -242,7 +253,9 @@ where
         .flatten();
     let hash = hash.or(Some(HashAlg::Sha256));
     let mut last_err = None;
-    for public in identities {
+    for identity in identities {
+        // Certificate identities sign with their underlying key.
+        let public = identity.public_key().into_owned();
         match session
             .authenticate_publickey_with(user, public, hash, agent)
             .await

@@ -48,7 +48,7 @@ redis = { version = "1", default-features = false, features = [
     "tls-rustls-webpki-roots",
     "connection-manager",
 ] }
-russh = "0.54"
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
 
 [workspace.lints.clippy]
 # Upgrade all default-warn groups to errors.

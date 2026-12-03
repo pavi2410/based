@@ -82,8 +82,13 @@ enum Stage {
 
 pub enum WizardStatus {
     Idle,
-    Testing,
-    TestOk { latency_ms: u64, detail: String },
+    /// Holds the running test: leaving this status (engine change, URI, Connect, Save)
+    /// drops the task, so a late result can't land on a newer status.
+    Testing(Task<()>),
+    TestOk {
+        latency_ms: u64,
+        detail: String,
+    },
     TestErr(String),
     Connecting,
     ConnectOk,

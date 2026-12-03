@@ -2,7 +2,6 @@ use super::*;
 
 impl ConnectionWizardPanel {
     pub(super) fn test_connection(&mut self, cx: &mut Context<Self>) {
-        self.status = WizardStatus::Testing;
         let config = self.config(cx);
         let task = match &config {
             ConnectionConfig::Postgres(cfg) => PgConnection::test(cfg, cx),
@@ -10,11 +9,12 @@ impl ConnectionWizardPanel {
             ConnectionConfig::SQLite(cfg) => SqliteConnection::test(cfg, cx),
             ConnectionConfig::Redis(cfg) => RedisConnection::test(cfg, cx),
         };
-        cx.spawn(async move |this, cx| {
+        // Owned by the status: any status change drops it and cancels the test.
+        self.status = WizardStatus::Testing(cx.spawn(async move |this, cx| {
             let result = task.await;
             cx.update(|cx| apply_test_result(this, result, cx));
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     pub(super) fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -214,7 +214,7 @@ impl ConnectionWizardPanel {
     pub(super) fn busy(&self) -> bool {
         matches!(
             self.status,
-            WizardStatus::Testing | WizardStatus::Connecting | WizardStatus::Saving
+            WizardStatus::Testing(_) | WizardStatus::Connecting | WizardStatus::Saving
         )
     }
 }

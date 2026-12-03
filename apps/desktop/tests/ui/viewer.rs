@@ -1,6 +1,9 @@
 //! Data viewer: paging, filtering and refresh against a real SQLite table.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use based_desktop::app::prefs;
 use based_desktop::connection::ConnectionId;
@@ -213,4 +216,129 @@ fn hiding_a_column_drops_it_and_showing_restores_it(cx: &mut TestAppContext) {
     v.panel
         .update(cx, |p, cx| p.toggle_column_by_key("grp", cx));
     assert_eq!(v.snap(cx).columns, before.columns);
+}
+
+/// A source whose pages answer only when the test releases them, so the order replies
+/// arrive in is the test's choice, not the scheduler's.
+mod gated {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use based_core::{ColumnCatalog, PageSort};
+    use based_desktop::widgets::filter_bar::FilterSet;
+    use based_desktop::widgets::virtual_table::{Cell, data_column};
+    use based_desktop::workspace::panels::data_viewer::{DataSource, Fut, PageData};
+    use futures::channel::oneshot;
+
+    #[derive(Default)]
+    pub struct GatedSource {
+        gates: Mutex<HashMap<u64, oneshot::Receiver<()>>>,
+        requested: AtomicUsize,
+        settled: Arc<AtomicUsize>,
+    }
+
+    /// Counts a page request as settled when its future goes away: answered or cancelled.
+    struct Settled(Arc<AtomicUsize>);
+
+    impl Drop for Settled {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl GatedSource {
+        /// Hold the page at `offset` until the returned sender fires.
+        pub fn gate(&self, offset: u64) -> oneshot::Sender<()> {
+            let (tx, rx) = oneshot::channel();
+            self.gates.lock().unwrap().insert(offset, rx);
+            tx
+        }
+
+        /// Every page request made so far has finished or been cancelled. (A load cancelled
+        /// before it reached `page()` never makes a request at all.)
+        pub fn all_settled(&self) -> bool {
+            self.settled.load(Ordering::SeqCst) == self.requested.load(Ordering::SeqCst)
+        }
+    }
+
+    impl DataSource for GatedSource {
+        fn panel_name(&self) -> &'static str {
+            "GatedDataViewer"
+        }
+        fn id(&self) -> &'static str {
+            "gated-dv"
+        }
+        fn path(&self) -> Vec<String> {
+            vec!["gated".into()]
+        }
+        fn catalog(&self) -> Fut<ColumnCatalog> {
+            Box::pin(async { Ok(ColumnCatalog::default()) })
+        }
+        fn page(
+            &self,
+            _filter: Option<FilterSet>,
+            _sort: Option<PageSort>,
+            offset: u64,
+            _limit: u64,
+            _catalog: ColumnCatalog,
+        ) -> Fut<PageData> {
+            self.requested.fetch_add(1, Ordering::SeqCst);
+            let gate = self.gates.lock().unwrap().remove(&offset);
+            let settled = Settled(self.settled.clone());
+            Box::pin(async move {
+                let _settled = settled;
+                if let Some(gate) = gate {
+                    let _ = gate.await;
+                }
+                Ok(PageData {
+                    total: 150,
+                    columns: vec![data_column("v", "v")],
+                    rows: vec![vec![Cell::text(format!("page at {offset}"))]],
+                })
+            })
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_slower_older_page_never_replaces_the_newer_one(cx: &mut TestAppContext) {
+    let (win, _ws) = open_workspace(cx);
+    cx.update(|cx| prefs::set_page_size(50, cx));
+    let source = Arc::new(gated::GatedSource::default());
+    let first = source.gate(0);
+    let page_two = source.gate(50);
+    let page_three = source.gate(100);
+
+    let panel = cx
+        .update_window(win, |_, window, cx| {
+            let source = source.clone();
+            cx.new(|cx| {
+                DataViewerPanel::new(source, ConnectionId::parse("gated"), None, window, cx)
+            })
+        })
+        .unwrap();
+    let rows = |cx: &mut TestAppContext| panel.read_with(cx, |p, cx| p.page_snapshot(cx));
+    first.send(()).unwrap();
+    wait_until(cx, |cx| !rows(cx).loading);
+
+    panel.update(cx, |p, cx| p.show_page(2, cx));
+    panel.update(cx, |p, cx| p.show_page(3, cx));
+    assert!(rows(cx).loading);
+
+    // The newer page answers first, then the older one straggles in.
+    page_three.send(()).unwrap();
+    wait_until(cx, |cx| !rows(cx).loading);
+    let _ = page_two.send(());
+    wait_until(cx, |_| source.all_settled());
+    // Give a stale reply every chance to reach the panel before checking it didn't.
+    for _ in 0..10 {
+        thread::sleep(Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+
+    let snap = rows(cx);
+    assert_eq!(snap.rows, [["page at 100"]], "{snap:?}");
+    assert_eq!(snap.offset, 100);
+    assert!(!snap.loading);
 }

@@ -25,10 +25,10 @@ impl DataViewerPanel {
         PageSnapshot {
             columns: grid.columns.iter().map(|c| c.key.to_string()).collect(),
             rows: display_rows(&grid.rows),
-            total: self.total_rows,
+            total: self.total_rows(),
             offset: self.offset,
             page_size: self.page_size,
-            loading: self.loading,
+            loading: self.is_loading(),
         }
     }
 

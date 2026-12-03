@@ -34,14 +34,50 @@ use crate::workspace::tabs::kind::names;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::shimmer::ShimmerText;
 
+/// The key as last read from the server (at most one page of entries).
+#[derive(Clone)]
+struct LoadedKey {
+    meta: KeyMeta,
+    value: KeyValue,
+}
+
+/// Where reading the key stands. The in-flight read lives in `Loading`, so a newer reload
+/// cancels an older one and only the latest reply is shown.
+enum KeyLoad {
+    /// `last` keeps the previous value on screen while it refreshes.
+    Loading {
+        _task: Task<()>,
+        last: Option<LoadedKey>,
+    },
+    Loaded(LoadedKey),
+    Failed {
+        error: SharedString,
+        last: Option<LoadedKey>,
+    },
+}
+
+impl KeyLoad {
+    fn shown(&self) -> Option<&LoadedKey> {
+        match self {
+            KeyLoad::Loading { last, .. } | KeyLoad::Failed { last, .. } => last.as_ref(),
+            KeyLoad::Loaded(key) => Some(key),
+        }
+    }
+
+    fn error(&self) -> Option<&SharedString> {
+        match self {
+            KeyLoad::Failed { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
+
 pub struct KeyViewPanel {
     focus_handle: FocusHandle,
     conn_id: ConnectionId,
     conn: Conn,
     key: String,
-    meta: Option<KeyMeta>,
-    value: KeyValue,
-    loaded: bool,
+    load: KeyLoad,
     editor: Entity<EditorState>,
     ttl_input: Entity<InputState>,
     add_input: Entity<InputState>,
@@ -76,28 +112,29 @@ impl KeyViewPanel {
             conn,
             tab_label: key.clone().into(),
             key,
-            meta: None,
-            value: KeyValue::Unsupported,
-            loaded: false,
+            load: KeyLoad::Loading {
+                _task: Task::ready(()),
+                last: None,
+            },
             editor: new_code_input("text", "", window, cx),
             ttl_input: new_field(window, cx, "", "TTL seconds"),
             add_input,
             confirm_delete: false,
             clear_add_on_ok: false,
-            status: PanelStatus::busy("Loading…"),
+            status: PanelStatus::Idle,
         };
         panel.reload(window, cx);
         panel
     }
 
     fn kind(&self) -> Option<KeyType> {
-        self.meta.as_ref().and_then(|m| m.kind)
+        self.load.shown().and_then(|k| k.meta.kind)
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut conn = self.conn.clone();
         let key = self.key.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let result = db::run(cx, async move {
                 let meta = key_meta(&mut conn, &key).await?;
                 let value = match meta.kind {
@@ -110,8 +147,11 @@ impl KeyViewPanel {
             let _ = cx.update(|window, cx| {
                 this.update(cx, |panel, cx| panel.apply_loaded(result, window, cx))
             });
-        })
-        .detach();
+        });
+        // Replacing the state drops an older reload's task, so its reply never lands.
+        let last = self.load.shown().cloned();
+        self.load = KeyLoad::Loading { _task: task, last };
+        cx.notify();
     }
 
     fn apply_loaded(
@@ -121,7 +161,9 @@ impl KeyViewPanel {
         cx: &mut Context<Self>,
     ) {
         self.confirm_delete = false;
-        match result {
+        // The action (if any) that triggered this reload has finished.
+        self.status = PanelStatus::Idle;
+        self.load = match result {
             Ok((meta, value)) => {
                 if let KeyValue::Text(text) = &value {
                     set_input_text(&self.editor, text, window, cx);
@@ -129,16 +171,14 @@ impl KeyViewPanel {
                 if self.clear_add_on_ok {
                     set_field(&self.add_input, "", window, cx);
                 }
-                self.meta = Some(meta);
-                self.value = value;
-                self.status = PanelStatus::Idle;
+                KeyLoad::Loaded(LoadedKey { meta, value })
             }
-            Err(e) => {
-                self.status = PanelStatus::error(format!("{e:#}"));
-            }
-        }
+            Err(e) => KeyLoad::Failed {
+                error: format!("{e:#}").into(),
+                last: self.load.shown().cloned(),
+            },
+        };
         self.clear_add_on_ok = false;
-        self.loaded = true;
         cx.notify();
     }
 
@@ -243,7 +283,7 @@ impl KeyViewPanel {
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let meta = self.meta.as_ref();
+        let meta = self.load.shown().map(|k| &k.meta);
         let ttl = match meta.and_then(|m| m.ttl) {
             Some(s) => format!("{s}s"),
             None => "none".to_string(),
@@ -324,7 +364,15 @@ impl KeyViewPanel {
                 .child(text)
                 .into_any_element()
         };
-        if !self.loaded {
+        if self.load.shown().is_none() {
+            if let Some(error) = self.load.error() {
+                return div()
+                    .p_4()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(format!("Couldn't read this key: {error}"))
+                    .into_any_element();
+            }
             return div()
                 .p_4()
                 .text_sm()
@@ -335,13 +383,14 @@ impl KeyViewPanel {
         let Some(kind) = self.kind() else {
             return note("Key does not exist (it may have expired or been deleted).");
         };
-        match self.value.clone() {
+        let value = self.load.shown().map(|k| k.value.clone());
+        match value.unwrap_or(KeyValue::Unsupported) {
             KeyValue::Text(_) => v_flex()
                 .flex_1()
                 .min_h_0()
                 .child(code_editor_flex(
                     &self.editor,
-                    self.status.is_error(),
+                    self.status.is_error() || self.load.error().is_some(),
                     false,
                     cx,
                 ))
@@ -473,7 +522,12 @@ impl Render for KeyViewPanel {
             .size_full()
             .bg(cx.theme().background)
             .child(self.render_toolbar(cx))
-            .children(self.status.line(cx))
+            .children(match self.load.error() {
+                Some(error) if !self.status.is_error() => {
+                    PanelStatus::error(error.clone()).line(cx)
+                }
+                _ => self.status.line(cx),
+            })
             .child(self.render_body(cx));
         let crumbs =
             tab_breadcrumb_for_connection(&self.conn_id, cx.entity_id(), [self.key.clone()], cx);

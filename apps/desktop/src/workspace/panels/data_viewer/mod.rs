@@ -118,6 +118,49 @@ pub trait DataSource: Send + Sync + 'static {
     }
 }
 
+/// What the last successful load reported; the rows themselves live in the table entity.
+#[derive(Clone, Copy)]
+struct LoadedPage {
+    total: u64,
+    elapsed_ms: u64,
+    fetched_at: OffsetDateTime,
+}
+
+/// Where the current page load stands. The in-flight request lives in `Loading`, so starting
+/// another load (or dropping the panel) cancels it and a slower old page can never land.
+enum PageLoad {
+    NotLoaded,
+    /// `last` keeps the pager and "fetched" label steady while the next page loads.
+    Loading {
+        _task: Task<()>,
+        last: Option<LoadedPage>,
+    },
+    Loaded(LoadedPage),
+    Failed {
+        /// First line of the failure.
+        error: SharedString,
+        last: Option<LoadedPage>,
+    },
+}
+
+impl PageLoad {
+    fn last(&self) -> Option<LoadedPage> {
+        match self {
+            PageLoad::NotLoaded => None,
+            PageLoad::Loading { last, .. } | PageLoad::Failed { last, .. } => *last,
+            PageLoad::Loaded(page) => Some(*page),
+        }
+    }
+
+    fn is_loading(&self) -> bool {
+        matches!(self, PageLoad::Loading { .. })
+    }
+
+    fn total(&self) -> u64 {
+        self.last().map_or(0, |p| p.total)
+    }
+}
+
 pub struct DataViewerPanel {
     focus_handle: FocusHandle,
     source: Arc<dyn DataSource>,
@@ -127,12 +170,7 @@ pub struct DataViewerPanel {
     filter_bar: Entity<FilterBar>,
     pub(super) offset: u64,
     pub(super) page_size: u64,
-    pub(super) total_rows: u64,
-    pub(super) loading: bool,
-    last_load_ms: Option<u64>,
-    last_fetched: Option<OffsetDateTime>,
-    /// First line of the last load failure; cleared by the next load.
-    load_error: Option<SharedString>,
+    load: PageLoad,
     column_catalog: ColumnCatalog,
     /// Server-side sort chosen in the grid; `None` pages by primary key.
     sort: Option<PageSort>,
@@ -170,11 +208,7 @@ impl DataViewerPanel {
             filter_bar,
             offset: 0,
             page_size: prefs::page_size(cx),
-            total_rows: 0,
-            loading: false,
-            last_load_ms: None,
-            last_fetched: None,
-            load_error: None,
+            load: PageLoad::NotLoaded,
             column_catalog: ColumnCatalog::default(),
             sort: None,
             fk_jump: None,
@@ -239,9 +273,16 @@ impl DataViewerPanel {
         panel
     }
 
+    /// Total row count from the last successful load (kept while the next one runs).
+    pub(super) fn total_rows(&self) -> u64 {
+        self.load.total()
+    }
+
+    pub(super) fn is_loading(&self) -> bool {
+        self.load.is_loading()
+    }
+
     fn load_page(&mut self, offset: u64, cx: &mut Context<Self>) {
-        self.loading = true;
-        self.load_error = None;
         self.offset = offset;
         let source = self.source.clone();
         let page_size = self.page_size;
@@ -249,7 +290,7 @@ impl DataViewerPanel {
         let sort = self.sort.clone();
         let cached = self.column_catalog.clone();
 
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let catalog = if cached.is_empty() {
                 db::run(cx, source.catalog()).await.unwrap_or_default()
             } else {
@@ -264,24 +305,27 @@ impl DataViewerPanel {
             .await;
 
             let _ = this.update(cx, |panel, cx| {
-                panel.loading = false;
                 if let Err(e) = &res {
                     if panel.source.lost_connection(e) {
                         mark_connection_lost(cx.entity_id(), &panel.conn_id, &e.to_string(), cx);
                     }
                     let msg = e.to_string();
-                    panel.load_error = Some(
-                        msg.lines()
+                    panel.load = PageLoad::Failed {
+                        error: msg
+                            .lines()
                             .next()
                             .unwrap_or("Unknown error")
                             .to_string()
                             .into(),
-                    );
+                        last: panel.load.last(),
+                    };
                 }
                 if let Ok((page, elapsed_ms)) = res {
-                    panel.total_rows = page.total as u64;
-                    panel.last_load_ms = Some(elapsed_ms);
-                    panel.last_fetched = Some(OffsetDateTime::now_utc());
+                    panel.load = PageLoad::Loaded(LoadedPage {
+                        total: page.total as u64,
+                        elapsed_ms,
+                        fetched_at: OffsetDateTime::now_utc(),
+                    });
                     let names: Vec<String> =
                         page.columns.iter().map(|c| c.key.to_string()).collect();
                     let meta = align_meta_to_columns(names.iter().cloned(), &catalog);
@@ -297,23 +341,21 @@ impl DataViewerPanel {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        // Replacing the state drops the previous load's task, cancelling that request.
+        self.load = PageLoad::Loading {
+            _task: task,
+            last: self.load.last(),
+        };
+        cx.notify();
     }
 
     /// Error, empty-table and no-match screens drawn over the grid; `None` when rows show.
-    fn state_overlay(
-        &self,
-        loading: bool,
-        filtered: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if loading {
-            return None;
-        }
+    fn state_overlay(&self, filtered: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let offset = self.offset;
-        if let Some(err) = self.load_error.clone() {
+        if let PageLoad::Failed { error, .. } = &self.load {
+            let err = error.clone();
             let copy = err.to_string();
             return Some(status_panel(
                 "Couldn't load rows",
@@ -340,7 +382,7 @@ impl DataViewerPanel {
                 cx,
             ));
         }
-        if self.last_fetched.is_none() || self.total_rows > 0 {
+        if !matches!(self.load, PageLoad::Loaded(LoadedPage { total: 0, .. })) {
             return None;
         }
         Some(if filtered {
@@ -501,8 +543,12 @@ impl PopOutWindowTitle for DataViewerPanel {
 
 impl Render for DataViewerPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (total, offset, page_size, loading) =
-            (self.total_rows, self.offset, self.page_size, self.loading);
+        let (total, offset, page_size, loading) = (
+            self.total_rows(),
+            self.offset,
+            self.page_size,
+            self.is_loading(),
+        );
         let id = self.source.id();
 
         let panel = cx.entity().downgrade();
@@ -520,7 +566,7 @@ impl Render for DataViewerPanel {
             .child(export_popover(id, export_headers, export_rows));
 
         let filtered = self.filter_bar.read(cx).current_set(cx).is_some();
-        let overlay = self.state_overlay(loading, filtered, cx);
+        let overlay = self.state_overlay(filtered, cx);
         let first_load = loading && export_rows_empty;
         let stale = loading && !export_rows_empty;
         let body = v_flex()
@@ -582,9 +628,10 @@ impl Render for DataViewerPanel {
             crumbs,
             Some(tab_breadcrumb_data_viewer_trailing(
                 pager,
-                self.last_load_ms,
-                self.last_fetched
-                    .map(|t| format_relative(t, OffsetDateTime::now_utc())),
+                self.load.last().map(|p| p.elapsed_ms),
+                self.load
+                    .last()
+                    .map(|p| format_relative(p.fetched_at, OffsetDateTime::now_utc())),
                 Button::new(SharedString::from(format!("{id}-refresh")))
                     .ghost()
                     .small()

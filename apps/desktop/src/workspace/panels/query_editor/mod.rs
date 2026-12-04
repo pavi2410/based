@@ -54,7 +54,9 @@ use crate::widgets::panel::{
     panel_tab_content, tab_breadcrumb_footer, tab_breadcrumb_for_connection,
 };
 use crate::widgets::query_panel_extras;
-use crate::widgets::query_status::{QueryStatusDisplay, query_error_card, query_result_meta};
+use crate::widgets::query_status::{
+    QueryStatusDisplay, query_error_card, query_result_meta, query_status_live_region,
+};
 use crate::widgets::result_tabs::{BottomTab, StripTab, result_tab_strip};
 use crate::widgets::shortcut_run_kbd_in_primary_button;
 use crate::widgets::sql_editor::{self, new_sql_input, replace_input_text, text_from_input};

@@ -4,6 +4,7 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
+    live_region::LiveRegion,
     spinner::Spinner,
 };
 use gpui_kit::{prelude::*, *};
@@ -151,6 +152,48 @@ pub fn query_result_meta(
     }
 }
 
+/// What a screen reader says when the status changes; empty says nothing. Elapsed
+/// time keeps a repeat run with the same result from being silent.
+pub fn query_status_announcement(status: &QueryStatusDisplay) -> SharedString {
+    let rows = |n: u64| {
+        if n == 1 {
+            "1 row".to_string()
+        } else {
+            format!("{n} rows")
+        }
+    };
+    match status {
+        QueryStatusDisplay::Idle => SharedString::default(),
+        QueryStatusDisplay::Running => "Running query".into(),
+        QueryStatusDisplay::Cancelled { .. } => "Query stopped".into(),
+        QueryStatusDisplay::Done {
+            rows: n,
+            affected,
+            elapsed_ms,
+            ..
+        } => {
+            let what = match affected {
+                Some(a) if *n == 0 => format!("{} affected", rows(*a)),
+                _ => rows(*n as u64),
+            };
+            format!("Query finished: {what} in {elapsed_ms} ms").into()
+        }
+        QueryStatusDisplay::Error(message) => format!("Query failed: {message}").into(),
+    }
+}
+
+/// Invisible region that announces status changes to screen readers, so a run's
+/// outcome is heard without moving focus from the editor.
+pub fn query_status_live_region(
+    id: impl Into<ElementId>,
+    status: &QueryStatusDisplay,
+) -> LiveRegion {
+    LiveRegion::new(id, query_status_announcement(status))
+        .absolute()
+        .size_0()
+        .overflow_hidden()
+}
+
 /// Trailing text for query-editor breadcrumbs: rows, affected, elapsed time, and age.
 pub fn tab_breadcrumb_query_trailing(
     status: &QueryStatusDisplay,
@@ -234,4 +277,31 @@ pub fn query_error_card(
                     cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QueryStatusDisplay, query_status_announcement};
+    use time::OffsetDateTime;
+
+    #[test]
+    fn announcements_name_the_outcome() {
+        let done = |rows, affected| QueryStatusDisplay::Done {
+            rows,
+            affected,
+            elapsed_ms: 12,
+            finished_at: OffsetDateTime::UNIX_EPOCH,
+        };
+        let say = |s: &QueryStatusDisplay| query_status_announcement(s).to_string();
+        assert_eq!(say(&QueryStatusDisplay::Idle), "");
+        assert_eq!(say(&done(1, None)), "Query finished: 1 row in 12 ms");
+        assert_eq!(
+            say(&done(0, Some(3))),
+            "Query finished: 3 rows affected in 12 ms"
+        );
+        assert_eq!(
+            say(&QueryStatusDisplay::Error("no such table: x".into())),
+            "Query failed: no such table: x"
+        );
+    }
 }

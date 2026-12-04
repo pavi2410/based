@@ -609,6 +609,10 @@ impl Render for QueryEditorPanel {
                     cx.listener(|panel, _: &FormatQuery, window, cx| panel.format(window, cx)),
                 )
                 .children(run_marks)
+                .child(query_status_live_region(
+                    format!("{id}-status-live"),
+                    &status_display(&self.status),
+                ))
                 .child(toolbar)
                 .child(motion::glimmer_bar(
                     format!("{id}-run-glimmer"),

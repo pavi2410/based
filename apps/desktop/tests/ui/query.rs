@@ -1,5 +1,6 @@
 //! SQLite query round trip: real connection, real editor panel, real results grid.
 
+use based_desktop::bindings::{FormatQuery, RunStatement};
 use based_desktop::connection::ConnectionId;
 use based_desktop::workspace::panels::query_editor::{HoldReason, QueryEditorPanel};
 use based_desktop::workspace::panels::query_view::ResultSnapshot;
@@ -589,6 +590,29 @@ fn the_failed_statement_is_shaded_until_the_text_changes(cx: &mut TestAppContext
     // An edit moves the text out from under the error.
     editor.set_sql("select 1;", cx);
     assert_eq!(shaded(cx), None);
+}
+
+#[gpui_kit::test]
+fn editor_menu_actions_reach_the_panel_from_the_editor(cx: &mut TestAppContext) {
+    let (editor, _ws, _dir) = open_editor(cx, "select 1", false);
+    editor.set_sql("SELECT id FROM t", cx);
+    let dispatch = |action: Box<dyn gpui_kit::Action>, cx: &mut TestAppContext| {
+        cx.update_window(editor.win, |_, window, cx| {
+            editor.panel.update(cx, |p, cx| p.focus_sql(window, cx));
+            window.dispatch_action(action, cx);
+        })
+        .unwrap();
+        settle(cx);
+    };
+
+    dispatch(Box::new(FormatQuery), cx);
+    let sql = editor.panel.read_with(cx, |p, cx| p.current_sql(cx));
+    assert_ne!(sql, "SELECT id FROM t", "Format rewrote the text");
+
+    dispatch(Box::new(RunStatement), cx);
+    let s = editor.finished(cx);
+    assert!(s.error.is_none(), "unexpected error: {:?}", s.error);
+    assert_eq!(s.rows.len(), 2);
 }
 
 #[gpui_kit::test]

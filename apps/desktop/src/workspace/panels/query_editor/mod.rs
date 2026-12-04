@@ -23,6 +23,7 @@ use gpui_kit::component::{
     input::{
         EditorState, GutterDecoration, GutterDecorationCollection, Input, InputEvent,
         LineDecoration, LineDecorationCollection, LineDecorationProvider, RopeExt as _,
+        default_context_menu,
     },
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     resizable::{ResizableState, resizable_panel, v_resizable},
@@ -36,7 +37,7 @@ use gpui_kit::{App, Entity, prelude::*, *};
 use super::query_ai::Assist;
 use crate::ai::AiHost;
 use crate::app::prefs;
-use crate::bindings::AskAi;
+use crate::bindings::{AskAi, ExplainQuery, FormatQuery, RunAllStatements, RunStatement};
 use crate::connection::{ConnectionId, Environment};
 use crate::db;
 use crate::editor::error_locate::{line_col, token_at};
@@ -638,6 +639,11 @@ impl QueryEditorPanel {
             None => self.error_shade.clear(cx),
         }
         self.error_rows = rows;
+    }
+
+    /// Put the keyboard focus in the SQL editor, as a click in it does.
+    pub fn focus_sql(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sql_input.read(cx).focus_handle(cx).focus(window, cx);
     }
 
     /// The buffer rows the error band covers, for tests.

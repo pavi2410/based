@@ -28,6 +28,10 @@ gpui_kit::actions!([
     ToggleSavedPane,
     ToggleChatPane,
     AskAi,
+    RunStatement,
+    RunAllStatements,
+    ExplainQuery,
+    FormatQuery,
 ]);
 
 /// `keys` behind the platform's primary modifier: ⌘ on macOS, Ctrl elsewhere.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::component::{
     ActiveTheme,
     input::{CompletionProvider, Editor, EditorState},
+    native_menu::NativeMenu,
 };
 use gpui_kit::{App, Entity, IntoElement, ParentElement, Window, div, prelude::*, px};
 
@@ -77,12 +78,16 @@ pub fn replace_input_text(
     });
 }
 
+/// Builds an editor's right-click menu from an empty one.
+pub type EditorMenu = Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>;
+
 fn code_editor_shell(
     input: &Entity<EditorState>,
     is_error: bool,
     readonly: bool,
     cx: &App,
     height: Option<f32>,
+    menu: Option<EditorMenu>,
 ) -> impl IntoElement {
     let font = prefs::code_font_family(cx);
     let weight = prefs::code_font_weight(cx);
@@ -100,7 +105,10 @@ fn code_editor_shell(
         Editor::new(input)
             .h_full()
             .readonly(readonly)
-            .when(is_error, |this| this.border_color(cx.theme().danger)),
+            .when(is_error, |this| this.border_color(cx.theme().danger))
+            .when_some(menu, |this, menu| {
+                this.context_menu(move |m, window, cx| menu(m, window, cx))
+            }),
     )
 }
 
@@ -111,7 +119,7 @@ pub fn code_editor_area(
     height: f32,
     cx: &App,
 ) -> impl IntoElement {
-    code_editor_shell(input, is_error, false, cx, Some(height))
+    code_editor_shell(input, is_error, false, cx, Some(height), None)
 }
 
 /// Flex child that fills remaining panel height (schema DDL, query editors).
@@ -121,5 +129,15 @@ pub fn code_editor_flex(
     readonly: bool,
     cx: &App,
 ) -> impl IntoElement {
-    code_editor_shell(input, is_error, readonly, cx, None)
+    code_editor_shell(input, is_error, readonly, cx, None, None)
+}
+
+/// [`code_editor_flex`] with its own right-click menu.
+pub fn code_editor_flex_with_menu(
+    input: &Entity<EditorState>,
+    is_error: bool,
+    menu: EditorMenu,
+    cx: &App,
+) -> impl IntoElement {
+    code_editor_shell(input, is_error, false, cx, None, Some(menu))
 }

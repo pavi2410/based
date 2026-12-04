@@ -520,12 +520,15 @@ impl Render for QueryEditorPanel {
         let ai_confirm = self.render_ai_confirm(cx);
         let write_confirm = self.render_write_confirm(cx);
         let run_marks = self.render_run_marks(cx);
-        let editor_pane = div().size_full().p_2().child(sql_editor::code_editor_flex(
-            &self.sql_input,
-            has_error,
-            false,
-            cx,
-        ));
+        let editor_pane = div()
+            .size_full()
+            .p_2()
+            .child(sql_editor::code_editor_flex_with_menu(
+                &self.sql_input,
+                has_error,
+                editor_menu(self.sql_input.clone()),
+                cx,
+            ));
 
         let on_select: Rc<dyn Fn(StripTab, &mut Window, &mut App)> = {
             let entity = cx.entity();
@@ -597,6 +600,14 @@ impl Render for QueryEditorPanel {
                 .h_full()
                 .min_h(px(0.0))
                 .on_action(cx.listener(|panel, _: &AskAi, window, cx| panel.toggle_ai(window, cx)))
+                .on_action(cx.listener(|panel, _: &RunStatement, _, cx| panel.run(cx)))
+                .on_action(cx.listener(|panel, _: &RunAllStatements, _, cx| panel.run_all(cx)))
+                .on_action(
+                    cx.listener(|panel, _: &ExplainQuery, _, cx| panel.switch_to_explain(cx)),
+                )
+                .on_action(
+                    cx.listener(|panel, _: &FormatQuery, window, cx| panel.format(window, cx)),
+                )
                 .children(run_marks)
                 .child(toolbar)
                 .child(motion::glimmer_bar(
@@ -618,4 +629,26 @@ impl Render for QueryEditorPanel {
             footer,
         )
     }
+}
+
+/// The SQL editor's right-click menu: query actions, then the editor's own items.
+/// The actions reach the panel through the focused editor.
+fn editor_menu(input: Entity<EditorState>) -> sql_editor::EditorMenu {
+    Rc::new(move |menu, _, cx| {
+        let state = input.read(cx);
+        let empty = state.value().trim().is_empty();
+        let menu = menu
+            .menu_with_disabled(
+                "Run Selection or Current Statement",
+                empty,
+                Box::new(RunStatement),
+            )
+            .menu_with_disabled("Run All Statements", empty, Box::new(RunAllStatements))
+            .menu_with_disabled("Explain", empty, Box::new(ExplainQuery))
+            .menu_with_disabled("Format", empty, Box::new(FormatQuery))
+            .separator()
+            .menu("Ask AI", Box::new(AskAi))
+            .separator();
+        default_context_menu(menu, state.context_menu_capabilities())
+    })
 }

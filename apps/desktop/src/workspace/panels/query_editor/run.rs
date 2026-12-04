@@ -153,7 +153,7 @@ impl QueryEditorPanel {
                 Err(e) => {
                     self.status = QueryStatus::Error {
                         message: e.to_string(),
-                        span: None,
+                        place: None,
                     };
                     self.bottom_tab = BottomTab::Messages;
                     cx.notify();
@@ -276,9 +276,9 @@ impl QueryEditorPanel {
                 self.last_run
                     .log
                     .push(format!("{}  {first_line} — failed", index + 1));
-                let span = self.span_in_editor(&sql, at, e.position, cx);
+                let place = self.place_in_editor(&sql, at, e.position, cx);
                 let history = RunOutcome::error(&message);
-                self.status = QueryStatus::Error { message, span };
+                self.status = QueryStatus::Error { message, place };
                 self.mark_error(cx);
                 (history, false)
             }
@@ -351,21 +351,25 @@ impl QueryEditorPanel {
         }
     }
 
-    /// Where in the editor a failed statement's error points: the token at the
-    /// server's position, when `sql` still sits at `at` in the editor text.
-    pub(super) fn span_in_editor(
+    /// Where a failed statement sits in the editor, and the token at the server's
+    /// error position, when `sql` still sits at `at` in the editor text.
+    pub(super) fn place_in_editor(
         &self,
         sql: &str,
         at: Option<usize>,
         position: Option<usize>,
         cx: &App,
-    ) -> Option<Range<usize>> {
-        let (at, position) = (at?, position?);
+    ) -> Option<ErrorPlace> {
+        let at = at?;
         let editor = self.current_sql(cx);
         if editor.get(at..at + sql.len()) != Some(sql) {
             return None;
         }
-        token_at(&editor, at + position)
+        let lead = sql.len() - sql.trim_start().len();
+        Some(ErrorPlace {
+            statement: at + lead..at + sql.trim_end().len(),
+            token: position.and_then(|p| token_at(&editor, at + p)),
+        })
     }
 
     /// Squiggle the editor text the last error points at.

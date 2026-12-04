@@ -573,6 +573,25 @@ fn the_gutter_marks_the_statement_run_will_execute(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_failed_statement_is_shaded_until_the_text_changes(cx: &mut TestAppContext) {
+    let (editor, _ws, _dir) = open_editor(cx, "select 1", false);
+    // Run All stops at the second statement, which spans lines 2-3.
+    editor.set_sql("select 1;\n\nselect *\n  frm t;\nselect 3;", cx);
+    editor.panel.update(cx, |p, cx| p.run_all(cx));
+    editor.finished(cx);
+    let shaded = |cx: &mut TestAppContext| {
+        cx.update_window(editor.win, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        editor.panel.read_with(cx, |p, _| p.error_rows_snapshot())
+    };
+    assert_eq!(shaded(cx), Some(2..4), "only the failed statement's lines");
+
+    // An edit moves the text out from under the error.
+    editor.set_sql("select 1;", cx);
+    assert_eq!(shaded(cx), None);
+}
+
+#[gpui_kit::test]
 fn the_gutter_marks_the_error_line(cx: &mut TestAppContext) {
     // A syntax error: SQLite names the token, so the error has a place.
     let (editor, _ws, _dir) = open_editor(cx, "select * frm t", false);

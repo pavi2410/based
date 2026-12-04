@@ -207,7 +207,7 @@ impl Workspace {
         self.refresh_tab_strip_chrome(cx);
     }
 
-    /// Whether the given center-dock panel may be closed (gpui-kit hides Close for center tabs).
+    /// Whether the given center-dock panel may be closed; Based keeps gpui-kit's own close off so pin and Home rules apply.
     pub fn can_close_center_panel(&self, panel_id: EntityId, cx: &App) -> bool {
         if self.is_tab_pinned(panel_id, cx) {
             return false;

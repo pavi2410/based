@@ -21,7 +21,8 @@ use gpui_kit::component::{
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     input::{
-        EditorState, GutterDecoration, GutterDecorationCollection, Input, InputEvent, RopeExt as _,
+        EditorState, GutterDecoration, GutterDecorationCollection, Input, InputEvent,
+        LineDecoration, LineDecorationCollection, LineDecorationProvider, RopeExt as _,
     },
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     resizable::{ResizableState, resizable_panel, v_resizable},
@@ -108,8 +109,9 @@ pub enum QueryStatus {
     },
     Error {
         message: String,
-        /// Where the error points in the editor text, when the message names a token.
-        span: Option<Range<usize>>,
+        /// Where the failed statement sits in the editor text; `None` once the text is
+        /// edited, or when what ran was not the editor text as written.
+        place: Option<ErrorPlace>,
     },
     /// Stopped by the user; the server may still finish the statement.
     Cancelled {
@@ -130,12 +132,36 @@ impl QueryStatus {
         }
     }
 
-    pub(super) fn error_span(&self) -> Option<Range<usize>> {
+    fn error_place(&self) -> Option<&ErrorPlace> {
         match self {
-            Self::Error { span, .. } => span.clone(),
+            Self::Error { place, .. } => place.as_ref(),
             _ => None,
         }
     }
+
+    /// The token the last error points at.
+    pub(super) fn error_span(&self) -> Option<Range<usize>> {
+        self.error_place()?.token.clone()
+    }
+
+    /// The text of the statement that failed, without its surrounding white space.
+    pub(super) fn error_statement(&self) -> Option<Range<usize>> {
+        self.error_place().map(|p| p.statement.clone())
+    }
+
+    /// Drop where the error sits: an edit moves the text out from under it.
+    fn forget_error_place(&mut self) {
+        if let Self::Error { place, .. } = self {
+            *place = None;
+        }
+    }
+}
+
+/// Byte ranges of a failed statement in the editor text.
+pub struct ErrorPlace {
+    pub(super) statement: Range<usize>,
+    /// The token the server's error position points at, when it gave one.
+    pub(super) token: Option<Range<usize>>,
 }
 
 /// The tasks of a run in flight. Dropping it stops waiting for the result and
@@ -206,6 +232,10 @@ pub struct QueryEditorPanel {
     gutter: GutterDecorationCollection,
     /// What the gutter shows now, so it is only rewritten when that changes.
     gutter_marks: Vec<GutterMark>,
+    /// Background band over the lines of the statement the last error came from.
+    error_shade: LineDecorationCollection,
+    /// The buffer rows `error_shade` covers now.
+    error_rows: Option<Range<usize>>,
     pub(super) schema: Arc<SchemaCache>,
     lint_seq: u64,
     pub(super) result: Entity<TableState<RowDelegate>>,
@@ -250,6 +280,10 @@ impl QueryEditorPanel {
             state.set_gutter_decorations_width(px(3.0), cx);
             state.create_gutter_decorations_collection(Vec::new(), cx)
         });
+        // Created empty; `sync_error_shade` gives it rows when a run fails.
+        let error_shade = sql_input.update(cx, |state, cx| {
+            state.create_line_decorations_collection(Rc::new(ErrorRows(0..0)), cx)
+        });
         let result = cx.new(|cx| configure_row_table(RowDelegate::default(), window, cx));
         let split_state = cx.new(|_| ResizableState::default());
         let panel = Self {
@@ -259,6 +293,8 @@ impl QueryEditorPanel {
             sql_input: sql_input.clone(),
             gutter,
             gutter_marks: Vec::new(),
+            error_shade,
+            error_rows: None,
             schema: Arc::new(SchemaCache::new(source_engine)),
             lint_seq: 0,
             result,
@@ -283,6 +319,7 @@ impl QueryEditorPanel {
                 // Edits only: focus and selection changes also notify the editor.
                 panel.dirty = true;
                 panel.clear_hold(cx);
+                panel.status.forget_error_place();
                 mark_tab_dirty(cx.entity_id(), cx);
                 panel.schedule_lint(cx);
                 note_tab_edited(cx.entity_id(), cx);
@@ -531,6 +568,20 @@ impl PopOutWindowTitle for QueryEditorPanel {
     }
 }
 
+/// Paints a faint danger band across the rows of a failed statement.
+struct ErrorRows(Range<usize>);
+
+impl LineDecorationProvider for ErrorRows {
+    fn line_decorations(&self, rows: Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        let band = cx.theme().danger.opacity(0.12);
+        let start = rows.start.max(self.0.start);
+        let end = rows.end.min(self.0.end);
+        (start..end)
+            .map(|row| LineDecoration::new(row).with_background(band))
+            .collect()
+    }
+}
+
 /// One bar in the editor gutter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum GutterMark {
@@ -567,6 +618,31 @@ impl QueryEditorPanel {
             .collect();
         self.gutter.set(decorations, cx);
         self.gutter_marks = marks;
+    }
+
+    /// Bring the error band in line with the failed statement. Cheap when nothing
+    /// changed, so render can call it.
+    pub(super) fn sync_error_shade(&mut self, cx: &mut Context<Self>) {
+        let rows = self.status.error_statement().map(|range| {
+            let rope = self.sql_input.read(cx).text();
+            let line = |offset| rope.offset_to_position(offset).line as usize;
+            line(range.start)..line(range.end) + 1
+        });
+        if rows == self.error_rows {
+            return;
+        }
+        match &rows {
+            Some(rows) => self
+                .error_shade
+                .set_provider(Rc::new(ErrorRows(rows.clone())), cx),
+            None => self.error_shade.clear(cx),
+        }
+        self.error_rows = rows;
+    }
+
+    /// The buffer rows the error band covers, for tests.
+    pub fn error_rows_snapshot(&self) -> Option<Range<usize>> {
+        self.error_rows.clone()
     }
     /// The gutter bars as `run a..b` / `error a..b`, for tests.
     pub fn gutter_snapshot(&self) -> Vec<String> {

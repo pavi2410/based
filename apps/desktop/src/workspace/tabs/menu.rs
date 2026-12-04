@@ -38,16 +38,22 @@ pub(crate) fn tab_context_menu(menu: PopupMenu, panel_id: EntityId, cx: &App) ->
         move |ws, _, cx| ws.toggle_pin_tab(panel_id, cx),
     ))
     .separator()
-    .item(item("Close Others", false, move |ws, w, cx| {
-        ws.close_tabs(CloseScope::Others(panel_id), w, cx);
-    }))
+    .item(
+        item("Close Others", false, move |ws, w, cx| {
+            ws.close_tabs(CloseScope::Others(panel_id), w, cx);
+        })
+        .danger(),
+    )
     .item(item("Close Tabs to the Left", false, move |ws, w, cx| {
         ws.close_tabs(CloseScope::Left(panel_id), w, cx);
     }))
     .item(item("Close Tabs to the Right", false, move |ws, w, cx| {
         ws.close_tabs(CloseScope::Right(panel_id), w, cx);
     }))
-    .item(item("Close All", false, |ws, w, cx| {
-        ws.close_tabs(CloseScope::All, w, cx);
-    }))
+    .item(
+        item("Close All", false, |ws, w, cx| {
+            ws.close_tabs(CloseScope::All, w, cx);
+        })
+        .danger(),
+    )
 }

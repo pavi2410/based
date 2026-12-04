@@ -313,6 +313,7 @@ pub(crate) fn connection_actions_menu(
         menu = menu.item(
             PopupMenuItem::new("Disconnect")
                 .icon(svg(ICON_UNPLUG))
+                .danger()
                 .on_click({
                     let tree = tree_menu;
                     move |_, _, cx| {

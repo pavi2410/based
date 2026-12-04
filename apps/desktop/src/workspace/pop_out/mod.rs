@@ -143,6 +143,7 @@ pub fn append_pop_out_to_panel_menu<T: Panel + PopOutWindowTitle + 'static>(
         .item(
             PopupMenuItem::new("Close Others")
                 .action(CloseOtherTabs.boxed_clone())
+                .danger()
                 .on_click(move |_ev, window, app| {
                     let Some(workspace) = Workspaces::for_panel(panel_id, app) else {
                         return;
@@ -179,6 +180,7 @@ pub fn append_pop_out_to_panel_menu<T: Panel + PopOutWindowTitle + 'static>(
         .item(
             PopupMenuItem::new("Close All")
                 .action(CloseAllTabs.boxed_clone())
+                .danger()
                 .on_click(move |_ev, window, app| {
                     let Some(workspace) = Workspaces::for_panel(panel_id, app) else {
                         return;

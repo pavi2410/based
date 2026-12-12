@@ -1,6 +1,6 @@
 //! Empty state views — full-panel icon+text and lightweight muted hint variants.
 
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, h_flex, spinner::Spinner, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use crate::app::prefs;
@@ -74,6 +74,34 @@ pub fn empty_state(
                         .child(body),
                 )),
         )
+}
+
+/// Full-panel pending state: a spinner in the same tile as [`status_panel`], so
+/// a page that has not loaded yet cannot be mistaken for a finished empty table.
+pub fn loading_state(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .w(px(48.0))
+                .h(px(48.0))
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(theme.border.opacity(0.9))
+                .bg(theme.muted.opacity(0.12))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Spinner::new()
+                        .with_size(prefs::ui_component_size(cx))
+                        .color(theme.primary),
+                ),
+        )
+        .into_any_element()
 }
 
 /// Lightweight centered muted hint for sidebars and small panes (no icon).

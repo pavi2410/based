@@ -30,7 +30,7 @@ use crate::widgets::cell_detail::CellDetail;
 use crate::widgets::column_header::ColumnMeta;
 use crate::widgets::data_table::{configure_row_table, render_row_table};
 use crate::widgets::datetime::format_relative;
-use crate::widgets::empty_state::status_panel;
+use crate::widgets::empty_state::{loading_state, status_panel};
 use crate::widgets::export_popover::export_popover;
 use crate::widgets::filter_bar::{FilterBar, FilterEvent, FilterExpr, FilterOp, FilterSet};
 use crate::widgets::motion;
@@ -566,8 +566,14 @@ impl Render for DataViewerPanel {
             .child(export_popover(id, export_headers, export_rows));
 
         let filtered = self.filter_bar.read(cx).current_set(cx).is_some();
-        let overlay = self.state_overlay(filtered, cx);
         let first_load = loading && export_rows_empty;
+        // A pending first load gets the spinner, not the empty-table panel, so
+        // "no rows yet" and "loaded, table is empty" read differently.
+        let overlay = if first_load {
+            Some(loading_state(cx))
+        } else {
+            self.state_overlay(filtered, cx)
+        };
         let stale = loading && !export_rows_empty;
         let body = v_flex()
             .size_full()
@@ -585,14 +591,6 @@ impl Render for DataViewerPanel {
                     .min_h_0()
                     .when(stale, |d| d.opacity(0.55))
                     .child(render_row_table(&self.table, cx))
-                    .when(first_load, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .child(motion::skeleton_table(10, 4, cx)),
-                        )
-                    })
                     .when_some(overlay, |d, o| {
                         d.child(
                             div()

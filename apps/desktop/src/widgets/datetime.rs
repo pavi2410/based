@@ -141,8 +141,11 @@ fn normalize_rfc3339(s: &str) -> Option<String> {
     if date.len() != 10 || rest.len() < 8 {
         return None;
     }
-    let clock = &rest[..8];
-    let mut tail = &rest[8..];
+    // `rest` comes from arbitrary cell text, so it can contain multi-byte
+    // characters. Use `get` to reject values that do not split on a character
+    // boundary instead of panicking.
+    let clock = rest.get(..8)?;
+    let mut tail = rest.get(8..)?;
     let mut frac = String::new();
     if let Some(after_dot) = tail.strip_prefix('.') {
         let digits = after_dot.chars().take_while(|c| c.is_ascii_digit()).count();
@@ -258,6 +261,13 @@ mod tests {
         assert!(parse_datetime_cell("NULL").is_none());
         assert!(parse_datetime_cell("infinity").is_none());
         assert!(parse_datetime_cell("not a date").is_none());
+    }
+
+    #[test]
+    fn parse_rejects_non_ascii_time_without_panicking() {
+        // Byte 7 lands inside the multi-byte 'п', so slicing the time at byte
+        // 8 would panic. Regression test for crashes on localized cell text.
+        assert!(parse_datetime_cell("12.12.2026 18:40:1п").is_none());
     }
 
     #[test]

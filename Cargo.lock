@@ -3528,6 +3528,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "431e4389c1a6e6b03f0b0f594c23e414071e800cf7a4b0c5c9ae44de20ac2ce7"
 dependencies = [
+ "anyhow",
  "gpui",
  "gpui-base",
  "gpui-component",
@@ -3538,6 +3539,12 @@ dependencies = [
  "gpui-pre-macros",
  "gpui_platform",
  "gpui_platform_web",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "serde_json",
+ "smol",
+ "windows 0.62.2",
 ]
 
 [[package]]

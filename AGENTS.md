@@ -7,6 +7,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, etc.) when 
 ```bash
 # Via mise task runner
 mise run dev      # Run desktop app
+mise run drive    # Run it scripted from stdin (see "UI tests")
 mise run build    # Release build
 mise run check    # Fast compile check (no linking)
 mise run lint     # Clippy
@@ -54,6 +55,14 @@ apps/desktop/tests/ui/   # Headless UI integration tests (gpui-kit `test-support
 ```
 
 UI tests: `cargo test -p desktop --test ui`. Fixtures in `tests/ui/common` isolate env (project dir, XDG config, metadata db) and call `allow_parking()` because Tokio wakes GPUI tasks from other threads.
+
+To check the real app rather than headless windows, script it with `mise run drive` (macOS/Linux). It reads one command per line from stdin and answers each with a line of JSON:
+
+```bash
+printf 'wait 1500\nclick label:Menu\nwait 500\nscreenshot /tmp/based.png\nquit\n' | mise run drive
+```
+
+Other commands include `find`, `key`, `type`, `scroll`, `drag` and `resize`; see `gpui_kit::driver`. Each run gets a throwaway profile, so your connections and settings are untouched; set `DRIVE_PROFILE=<dir>` to keep one between runs and `BASED_PROJECT_DIR=<dir>` to open a project. The `driver` feature does nothing in release builds.
 
 A headless CLI is planned but does not exist yet; don't reference `apps/cli` or `-p cli`.
 

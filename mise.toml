@@ -8,6 +8,24 @@ lefthook = { version = "latest", postinstall = "lefthook install" }
 description = "Run desktop app in development mode"
 run = "cargo run -p desktop"
 
+[tasks.drive]
+description = "Run a debug build scripted from stdin, with a throwaway profile (macOS/Linux)"
+raw = true
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+cargo build -p desktop --features driver
+profile="${DRIVE_PROFILE:-}"
+if [ -z "$profile" ]; then
+  profile="$(mktemp -d)"
+  trap 'rm -rf "$profile"' EXIT
+fi
+mkdir -p "$profile"
+HOME="$profile" XDG_CONFIG_HOME="$profile/.config" XDG_DATA_HOME="$profile/.local/share" \\
+  GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE="${GPUI_KIT_DRIVER_SIZE:-1200x800}" \\
+  "${CARGO_TARGET_DIR:-target}/debug/based"
+"""
+
 [tasks.build]
 description = "Build desktop app in release mode"
 run = "cargo build -p desktop --release"

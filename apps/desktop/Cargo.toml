@@ -115,6 +115,8 @@ workspace = true
 [features]
 # Read/drive APIs used by `tests/ui`; enabled for tests via the self dev-dependency.
 test-support = []
+# Script the real windows from stdin (`mise run drive`). Debug builds only.
+driver = ["gpui-kit/driver"]
 
 [dev-dependencies]
 desktop = { path = ".", features = ["test-support"] }

@@ -66,7 +66,7 @@ impl ColumnCatalog {
     }
 }
 
-/// The column a table page is sorted by, chosen in the grid.
+/// One column a grid is sorted by. A sort is a list of these, highest priority first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageSort {
     pub column: String,
@@ -74,19 +74,21 @@ pub struct PageSort {
 }
 
 /// ` ORDER BY …` for a table page, so the database sorts the whole table and pages
-/// stay stable: the chosen column, then the primary key to break ties; the primary
+/// stay stable: the chosen columns, then the primary key to break ties; the primary
 /// key alone by default. Empty when there is neither (views, keyless tables), where
 /// the server's order is all there is.
-pub fn page_order_sql(catalog: &ColumnCatalog, sort: Option<&PageSort>) -> String {
-    let mut terms: Vec<String> = Vec::new();
-    if let Some(sort) = sort {
-        let dir = if sort.ascending { "ASC" } else { "DESC" };
-        terms.push(format!("{} {dir}", quote_ident(&sort.column)));
-    }
+pub fn page_order_sql(catalog: &ColumnCatalog, sort: &[PageSort]) -> String {
+    let mut terms: Vec<String> = sort
+        .iter()
+        .map(|s| {
+            let dir = if s.ascending { "ASC" } else { "DESC" };
+            format!("{} {dir}", quote_ident(&s.column))
+        })
+        .collect();
     terms.extend(
         catalog
             .primary_key()
-            .filter(|pk| sort.is_none_or(|s| s.column != *pk))
+            .filter(|pk| sort.iter().all(|s| s.column != *pk))
             .map(quote_ident),
     );
     if terms.is_empty() {
@@ -128,6 +130,7 @@ pub fn quote_ident(ident: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::slice;
 
     fn catalog(cols: &[(&str, bool)]) -> ColumnCatalog {
         let mut c = ColumnCatalog::default();
@@ -146,7 +149,7 @@ mod tests {
     #[test]
     fn pages_follow_the_primary_key_by_default() {
         let c = catalog(&[("a", true), ("b", true), ("name", false)]);
-        assert_eq!(page_order_sql(&c, None), r#" ORDER BY "a", "b""#);
+        assert_eq!(page_order_sql(&c, &[]), r#" ORDER BY "a", "b""#);
     }
 
     #[test]
@@ -157,19 +160,27 @@ mod tests {
             ascending: false,
         };
         assert_eq!(
-            page_order_sql(&c, Some(&sort)),
+            page_order_sql(&c, slice::from_ref(&sort)),
             r#" ORDER BY "total" DESC, "id""#
         );
         let by_id = PageSort {
             column: "id".into(),
             ascending: true,
         };
-        assert_eq!(page_order_sql(&c, Some(&by_id)), r#" ORDER BY "id" ASC"#);
+        assert_eq!(
+            page_order_sql(&c, slice::from_ref(&by_id)),
+            r#" ORDER BY "id" ASC"#
+        );
+        assert_eq!(
+            page_order_sql(&c, &[sort, by_id]),
+            r#" ORDER BY "total" DESC, "id" ASC"#,
+            "in the order chosen"
+        );
     }
 
     #[test]
     fn keyless_tables_keep_server_order() {
-        assert_eq!(page_order_sql(&catalog(&[("x", false)]), None), "");
+        assert_eq!(page_order_sql(&catalog(&[("x", false)]), &[]), "");
     }
 
     #[test]

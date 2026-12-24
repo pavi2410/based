@@ -107,7 +107,7 @@ pub trait DataSource: Send + Sync + 'static {
     fn page(
         &self,
         filter: Option<FilterSet>,
-        sort: Option<PageSort>,
+        sort: Vec<PageSort>,
         offset: u64,
         limit: u64,
         catalog: ColumnCatalog,
@@ -172,8 +172,8 @@ pub struct DataViewerPanel {
     pub(super) page_size: u64,
     load: PageLoad,
     column_catalog: ColumnCatalog,
-    /// Server-side sort chosen in the grid; `None` pages by primary key.
-    sort: Option<PageSort>,
+    /// Server-side sort chosen in the grid; empty pages by primary key.
+    sort: Vec<PageSort>,
     /// Foreign-key jump for the selected cell.
     fk_jump: Option<(ObjectRef, DrillFilter)>,
     self_handle: WeakEntity<Self>,
@@ -210,7 +210,7 @@ impl DataViewerPanel {
             page_size: prefs::page_size(cx),
             load: PageLoad::NotLoaded,
             column_catalog: ColumnCatalog::default(),
-            sort: None,
+            sort: Vec::new(),
             fk_jump: None,
             self_handle: cx.weak_entity(),
             tab_label,
@@ -238,10 +238,7 @@ impl DataViewerPanel {
         panel.table.update(cx, |t, _| {
             t.delegate_mut().server_sort = Some(Rc::new(move |sort, cx| {
                 let _ = sort_weak.update(cx, |panel, cx| {
-                    panel.sort = sort.map(|(column, ascending)| PageSort {
-                        column: column.to_string(),
-                        ascending,
-                    });
+                    panel.sort = sort;
                     panel.load_page(0, cx);
                 });
             }));

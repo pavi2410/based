@@ -549,7 +549,7 @@ impl Render for QueryEditorPanel {
         let (headers, rows): (Vec<String>, Vec<Vec<Cell>>) = {
             let d = self.result.read(cx).delegate();
             (
-                d.columns.iter().map(|c| c.key.to_string()).collect(),
+                d.columns.iter().map(|c| c.name.to_string()).collect(),
                 d.rows.clone(),
             )
         };

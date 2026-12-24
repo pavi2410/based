@@ -4,9 +4,12 @@
 
 ### Added
 - Result grids: select several rows from the strip on their left (⌘/Ctrl-click, Shift-click) and copy them as TSV or JSON. Query results and MongoDB documents get the right-click copy menu too.
+- Result grids: Shift-click a sort arrow to sort by several columns. Table viewers sort the whole table in the database.
 - Connection form: a missing host, file or URL, or a port that isn't one, is marked on its field and stops Test, Connect and Save.
 
 ### Fixed
+- The third click on a sort arrow in query results sorted descending instead of going back to the query's own order.
+- Two result columns with the same name were hidden and copied as one.
 - An invalid port in the connection form or a pasted Postgres URL was silently replaced with 5432 (22 for SSH).
 
 ### Changed

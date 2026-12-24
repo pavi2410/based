@@ -9,7 +9,7 @@ use based_desktop::workspace::tabs::{inbox, request_workspace_flush};
 use based_desktop::workspace::{QueryEditorInit, TabSpec, Workspace, Workspaces};
 use based_query::RunOutcome;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, Modifiers, TestAppContext};
 
 use crate::common::{
     connect_sqlite, connect_sqlite_tagged, open_workspace, primary, seed_sqlite, settle, wait_until,
@@ -628,4 +628,68 @@ fn the_gutter_marks_the_error_line(cx: &mut TestAppContext) {
         marks.iter().any(|m| m.starts_with("error ")),
         "expected an error mark, got {marks:?}"
     );
+}
+
+/// Click the sort arrow of result column `col`, holding Shift to add it to the sort.
+fn click_sort(e: &Editor, col: usize, shift: bool, cx: &mut TestAppContext) {
+    let modifiers = Modifiers {
+        shift,
+        ..Default::default()
+    };
+    cx.update_window(e.win, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_with_modifiers(("icon-sort", col), modifiers, cx);
+    })
+    .unwrap();
+    settle(cx);
+}
+
+fn letters(e: &Editor, cx: &mut TestAppContext) -> String {
+    let rows = e.snapshot(cx).rows;
+    rows.iter().map(|r| r[1].as_str()).collect()
+}
+
+const SORTABLE: &str =
+    "select column1 as g, column2 as l from (values (1,'b'),(2,'a'),(1,'c'),(2,'d'))";
+
+#[gpui_kit::test]
+fn results_sort_by_several_columns_and_back(cx: &mut TestAppContext) {
+    let (e, _ws, _dir) = open_editor(cx, SORTABLE, true);
+    e.finished(cx);
+    assert_eq!(letters(&e, cx), "bacd");
+    click_sort(&e, 0, false, cx);
+    assert_eq!(letters(&e, cx), "adbc", "g descending, ties as delivered");
+    click_sort(&e, 1, true, cx);
+    assert_eq!(letters(&e, cx), "dacb", "then l descending");
+    click_sort(&e, 0, false, cx);
+    assert_eq!(letters(&e, cx), "bcad", "a plain click sorts by g alone");
+    click_sort(&e, 0, false, cx);
+    assert_eq!(
+        letters(&e, cx),
+        "bacd",
+        "the third click is the query's order"
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_run_starts_unsorted(cx: &mut TestAppContext) {
+    let (e, _ws, _dir) = open_editor(cx, SORTABLE, true);
+    e.finished(cx);
+    click_sort(&e, 1, false, cx);
+    assert_eq!(letters(&e, cx), "dcba");
+    e.click("sqlite-run", cx);
+    wait_until(cx, |cx| {
+        !e.snapshot(cx).running && letters(&e, cx) == "bacd"
+    });
+    click_sort(&e, 1, false, cx);
+    assert_eq!(letters(&e, cx), "dcba", "no arrow was left on from before");
+}
+
+#[gpui_kit::test]
+fn columns_of_one_name_sort_as_themselves(cx: &mut TestAppContext) {
+    let sql = "select column1 as x, column2 as x from (values (1,'a'),(2,'c'),(3,'b'))";
+    let (e, _ws, _dir) = open_editor(cx, sql, true);
+    assert_eq!(e.finished(cx).columns, ["x", "x_2"]);
+    click_sort(&e, 1, false, cx);
+    assert_eq!(letters(&e, cx), "cba");
 }

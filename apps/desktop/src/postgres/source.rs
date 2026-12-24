@@ -35,7 +35,7 @@ impl DataSource for PgSource {
     fn page(
         &self,
         filter: Option<FilterSet>,
-        sort: Option<PageSort>,
+        sort: Vec<PageSort>,
         offset: u64,
         limit: u64,
         catalog: ColumnCatalog,
@@ -45,7 +45,7 @@ impl DataSource for PgSource {
         let where_sql = filter
             .map(|e| format!(" WHERE {}", e.to_sql_postgres()))
             .unwrap_or_default();
-        let order_sql = page_order_sql(&catalog, sort.as_ref());
+        let order_sql = page_order_sql(&catalog, &sort);
         Box::pin(async move {
             let page =
                 based_postgres::fetch_page(&pool, &table, &where_sql, &order_sql, limit, offset)

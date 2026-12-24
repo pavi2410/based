@@ -25,7 +25,8 @@ pub fn configure_row_table(
         .sortable(prefs.sortable)
         .row_selectable(prefs.row_selectable)
         .cell_selectable(prefs.cell_selectable)
-        .multiple(true);
+        .multiple(true)
+        .multi_sort(true);
 
     let selection = state.selection_events().clone();
     cx.subscribe(&selection, |state, _, _: &SelectionChange, cx| {

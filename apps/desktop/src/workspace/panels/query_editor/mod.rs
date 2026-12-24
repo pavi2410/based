@@ -1,6 +1,6 @@
 // SQL query editor shared by SQL engines via [`QuerySource`]: editor, results, messages, explain.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -194,6 +194,27 @@ enum ExplainView {
     Text(String),
 }
 
+/// Grid columns for a result. A query may return two columns of one name
+/// (`select a.id, b.id`); each needs its own key to be sorted, hidden and copied as
+/// itself, so repeats are numbered: `id`, `id_2`. The header still shows the name.
+fn result_columns<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Column> {
+    let names: Vec<&str> = names.collect();
+    let mut taken: HashSet<String> = HashSet::new();
+    names
+        .iter()
+        .map(|name| {
+            let mut key = (*name).to_string();
+            let mut n = 2;
+            while taken.contains(&key) || (n > 2 && names.contains(&key.as_str())) {
+                key = format!("{name}_{n}");
+                n += 1;
+            }
+            taken.insert(key.clone());
+            data_column(key, (*name).to_string())
+        })
+        .collect()
+}
+
 /// What one statement produced.
 #[derive(Clone)]
 pub(super) struct StatementResult {
@@ -206,11 +227,7 @@ impl StatementResult {
     /// Grid columns, per-column type metadata, and cells for a returned row set.
     fn from_set(set: ResultSet) -> Self {
         Self {
-            columns: set
-                .columns
-                .iter()
-                .map(|c| data_column(c.name.clone(), c.name.clone()))
-                .collect(),
+            columns: result_columns(set.column_names()),
             meta: set
                 .columns
                 .iter()

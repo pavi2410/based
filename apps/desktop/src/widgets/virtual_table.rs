@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::mem;
 use std::rc::Rc;
 
-use based_core::Value;
+use based_core::{PageSort, Value};
 use gpui_kit::component::{
     SelectionKey, StyleSized,
     menu::{ContextMenuExt, PopupMenu},
@@ -88,10 +88,10 @@ pub type CellMenuFn =
 pub type HeaderMenuFn =
     Rc<dyn Fn(PopupMenu, usize, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
-/// Sorts on the server instead of in memory: `Some((column, ascending))`, or `None`
-/// to go back to the default order. Table viewers page through the whole table, so
+/// Sorts on the server instead of in memory, highest priority first; empty goes back
+/// to the default order. Table viewers page through the whole table, so
 /// sorting only the loaded page would be wrong.
-pub type ServerSortFn = Rc<dyn Fn(Option<(SharedString, bool)>, &mut App)>;
+pub type ServerSortFn = Rc<dyn Fn(Vec<PageSort>, &mut App)>;
 
 /// Every column as delivered, so hidden ones can come back without a reload.
 #[derive(Default)]
@@ -113,16 +113,15 @@ pub struct RowDelegate {
     /// Ids of the selected rows, kept in step by [`sync_selected_rows`]. Menus are built
     /// while the table state is borrowed, so they read the selection from here.
     selected: HashSet<u64>,
-    pub sort_col: Option<usize>,
-    pub sort_asc: bool,
+    /// The sort in effect, by column key, highest priority first. The table keeps its
+    /// own copy for the header arrows; the functions below keep the two in step.
+    sort: Vec<PageSort>,
     pub same_value_match: Option<SameValueMatch>,
     pub cell_focused: bool,
     pub cell_menu: Option<CellMenuFn>,
     pub header_menu: Option<HeaderMenuFn>,
     /// When set, sorting asks the server; see [`ServerSortFn`].
     pub server_sort: Option<ServerSortFn>,
-    /// The server-side sort in effect, re-marked on the header after each reload.
-    server_sort_key: Option<(SharedString, bool)>,
     /// Keys of columns the user hid.
     hidden: HashSet<SharedString>,
     full: Option<FullData>,
@@ -145,6 +144,53 @@ impl RowDelegate {
             .filter(|(id, _)| self.selected.contains(id))
             .map(|(_, row)| row.clone())
             .collect()
+    }
+}
+
+impl RowDelegate {
+    /// Bring the rows into `self.sort` order, on the server when it pages the table.
+    fn apply_sort(&mut self, cx: &mut Context<TableState<Self>>) {
+        if let Some(server_sort) = self.server_sort.clone() {
+            // Deferred: the owner may be the one updating this table.
+            let sort = self.sort.clone();
+            cx.defer(move |cx| server_sort(sort, cx));
+            return;
+        }
+        self.sort_rows();
+        if let Some(needle) = self.same_value_match.take()
+            && let Some(raw) = self
+                .rows
+                .get(needle.row_ix)
+                .and_then(|row| row.get(needle.col_ix))
+        {
+            self.same_value_match = same_value::match_from_cell(needle.row_ix, needle.col_ix, raw);
+        }
+    }
+
+    /// Sort in memory. Ties, and an empty sort, keep the order the rows arrived in.
+    fn sort_rows(&mut self) {
+        let keys: Vec<(usize, bool)> = self
+            .sort
+            .iter()
+            .filter_map(|s| {
+                let col_ix = self.columns.iter().position(|c| c.key == s.column)?;
+                Some((col_ix, s.ascending))
+            })
+            .collect();
+        let mut keyed: Vec<_> = mem::take(&mut self.row_ids)
+            .into_iter()
+            .zip(mem::take(&mut self.rows))
+            .collect();
+        keyed.sort_by(|(a_id, a), (b_id, b)| {
+            keys.iter()
+                .map(|&(col_ix, ascending)| {
+                    let ord = a[col_ix].value.cmp_for_sort(&b[col_ix].value);
+                    if ascending { ord } else { ord.reverse() }
+                })
+                .find(|ord| ord.is_ne())
+                .unwrap_or_else(|| a_id.cmp(b_id))
+        });
+        (self.row_ids, self.rows) = keyed.into_iter().unzip();
     }
 }
 
@@ -266,58 +312,30 @@ impl TableDelegate for RowDelegate {
             row.insert(insert_at, cell);
         }
 
-        if let Some(sort_col) = self.sort_col {
-            self.sort_col = Some(match sort_col {
-                c if c == col_ix => insert_at,
-                c if col_ix < to_ix && c > col_ix && c < to_ix => c - 1,
-                c if col_ix > to_ix && c >= to_ix && c < col_ix => c + 1,
-                c => c,
-            });
-        }
         if let Some(needle) = &mut self.same_value_match {
             needle.col_ix = same_value::remap_column(needle.col_ix, col_ix, to_ix);
         }
     }
 
-    fn perform_sort(
+    /// Header clicks: a plain click sorts by that column, Shift-click adds one.
+    fn perform_multi_sort(
         &mut self,
-        col_ix: usize,
-        sort: ColumnSort,
+        columns: &[(SharedString, ColumnSort)],
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
         if !prefs::table_prefs(cx).sortable {
             return;
         }
-        if let Some(server_sort) = self.server_sort.clone() {
-            let key = self.columns.get(col_ix).map(|c| c.key.clone());
-            self.server_sort_key = match sort {
-                ColumnSort::Default => None,
-                s => key.map(|k| (k, matches!(s, ColumnSort::Ascending))),
-            };
-            server_sort(self.server_sort_key.clone(), cx);
-            return;
-        }
-        self.sort_col = Some(col_ix);
-        self.sort_asc = matches!(sort, ColumnSort::Ascending);
-        let asc = self.sort_asc;
-        let mut keyed: Vec<_> = mem::take(&mut self.row_ids)
-            .into_iter()
-            .zip(mem::take(&mut self.rows))
+        self.sort = columns
+            .iter()
+            .filter(|(_, sort)| *sort != ColumnSort::Default)
+            .map(|(key, sort)| PageSort {
+                column: key.to_string(),
+                ascending: *sort == ColumnSort::Ascending,
+            })
             .collect();
-        keyed.sort_by(|(_, a), (_, b)| {
-            let ord = a[col_ix].value.cmp_for_sort(&b[col_ix].value);
-            if asc { ord } else { ord.reverse() }
-        });
-        (self.row_ids, self.rows) = keyed.into_iter().unzip();
-        if let Some(needle) = self.same_value_match.take()
-            && let Some(raw) = self
-                .rows
-                .get(needle.row_ix)
-                .and_then(|row| row.get(needle.col_ix))
-        {
-            self.same_value_match = same_value::match_from_cell(needle.row_ix, needle.col_ix, raw);
-        }
+        self.apply_sort(cx);
     }
 }
 
@@ -339,6 +357,9 @@ pub fn replace_table_data(
     // The new rows are other rows, even at the same positions.
     if state.selected_row_count(cx) > 0 {
         state.clear_selection(cx);
+    }
+    if state.delegate().server_sort.is_none() && !state.delegate().sort.is_empty() {
+        clear_sort(state, cx);
     }
     {
         let delegate = state.delegate_mut();
@@ -386,20 +407,6 @@ fn apply_visibility(d: &mut RowDelegate) {
         })
         .collect();
     d.row_ids = (0..d.rows.len() as u64).collect();
-    d.sort_col = None;
-    if let Some((key, ascending)) = &d.server_sort_key {
-        for c in &mut d.columns {
-            if c.sort.is_some() {
-                c.sort = Some(if &c.key != key {
-                    ColumnSort::Default
-                } else if *ascending {
-                    ColumnSort::Ascending
-                } else {
-                    ColumnSort::Descending
-                });
-            }
-        }
-    }
 }
 
 /// Copy the table's row selection into its delegate; see [`RowDelegate::rows_to_copy`].
@@ -427,7 +434,19 @@ pub fn column_visibility(d: &RowDelegate) -> Vec<(SharedString, SharedString, bo
     }
 }
 
-/// Show or hide a column. The last visible column cannot be hidden.
+/// Forget the sort of rows that are being replaced. The table drops its sort marks only
+/// for columns that can't be sorted, so they pass through that state.
+fn clear_sort(state: &mut TableState<RowDelegate>, cx: &mut Context<TableState<RowDelegate>>) {
+    let d = state.delegate_mut();
+    d.sort.clear();
+    for c in &mut d.columns {
+        c.sort = None;
+    }
+    state.refresh(cx);
+}
+
+/// Show or hide a column. The last visible column cannot be hidden. Hiding a column the
+/// grid is sorted by takes it out of the sort.
 pub fn toggle_column(
     state: &mut TableState<RowDelegate>,
     key: &SharedString,
@@ -435,20 +454,29 @@ pub fn toggle_column(
 ) {
     {
         let d = state.delegate_mut();
+        let mut sort_changed = false;
         if d.hidden.remove(key) {
         } else if d.columns.len() > 1 {
             d.hidden.insert(key.clone());
+            let before = d.sort.len();
+            d.sort.retain(|s| *key != s.column);
+            sort_changed = d.sort.len() != before;
         } else {
             return;
         }
         apply_visibility(d);
+        if d.server_sort.is_none() {
+            d.sort_rows();
+        } else if sort_changed {
+            d.apply_sort(cx);
+        }
     }
     refresh_same_value_highlight(state, None, cx);
     state.refresh(cx);
     cx.notify();
 }
 
-/// Sort by `col_ix` from a menu, keeping the header arrows in step.
+/// Sort by `col_ix` alone from a menu, keeping the header arrows in step.
 pub fn sort_column(
     state: &mut TableState<RowDelegate>,
     col_ix: usize,
@@ -456,21 +484,28 @@ pub fn sort_column(
     window: &mut Window,
     cx: &mut Context<TableState<RowDelegate>>,
 ) {
+    let d = state.delegate_mut();
+    let Some(key) = d.columns.get(col_ix).map(|c| c.key.clone()) else {
+        return;
+    };
     let sort = if ascending {
         ColumnSort::Ascending
     } else {
         ColumnSort::Descending
     };
-    let d = state.delegate_mut();
-    for (i, c) in d.columns.iter_mut().enumerate() {
-        c.sort = Some(if i == col_ix {
-            sort
-        } else {
-            ColumnSort::Default
-        });
-    }
-    d.perform_sort(col_ix, sort, window, cx);
+    d.perform_multi_sort(&[(key, sort)], window, cx);
+    // The table takes its sort marks from the columns only in the `multi_sort` builder,
+    // so mark this one, rebuild, and unmark: later clicks keep their own marks.
+    let mark = |state: &mut TableState<RowDelegate>, sort| {
+        if let Some(c) = state.delegate_mut().columns.get_mut(col_ix) {
+            c.sort = Some(sort);
+        }
+    };
+    mark(state, sort);
     state.refresh(cx);
+    let placeholder = TableState::new(RowDelegate::default(), window, cx);
+    *state = mem::replace(state, placeholder).multi_sort(true);
+    mark(state, ColumnSort::Default);
     cx.notify();
 }
 

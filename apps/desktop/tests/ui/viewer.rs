@@ -13,7 +13,7 @@ use based_desktop::workspace::panels::data_viewer::DataViewerPanel;
 use based_desktop::workspace::tabs::DrillFilter;
 use based_desktop::workspace::{TabSpec, Workspace};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext, Entity, Modifiers, TestAppContext};
 
 use crate::common::strip::open_tab as open_spec;
 use crate::common::{connect_sqlite, open_workspace, seed_sqlite, settle, wait_until};
@@ -131,6 +131,48 @@ fn sorting_orders_the_whole_table_not_the_page(cx: &mut TestAppContext) {
         "70",
         "the next page continues the order"
     );
+}
+
+/// Click the sort arrow of column `col`, holding Shift to add it to the sort.
+fn click_sort(v: &Viewer, col: usize, shift: bool, cx: &mut TestAppContext) {
+    let modifiers = Modifiers {
+        shift,
+        ..Default::default()
+    };
+    cx.update_window(v.win, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_with_modifiers(("icon-sort", col), modifiers, cx);
+    })
+    .unwrap();
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn shift_click_adds_a_second_sort_column(cx: &mut TestAppContext) {
+    let v = open_viewer(cx, None);
+    v.loaded(cx);
+    let first = |v: &Viewer, id: &str, cx: &mut TestAppContext| {
+        wait_until(cx, |cx| {
+            let s = v.snap(cx);
+            !s.loading && s.rows.first().is_some_and(|r| r[0] == id)
+        });
+    };
+    click_sort(&v, 1, false, cx);
+    first(&v, "1", cx);
+    assert_eq!(
+        v.snap(cx).rows[0][1],
+        "odd",
+        "grp descending, id breaks ties"
+    );
+    click_sort(&v, 0, true, cx);
+    first(&v, "119", cx);
+    assert_eq!(v.snap(cx).rows[0][1], "odd", "grp still sorts first");
+
+    v.panel
+        .update(cx, |p, cx| p.toggle_column_by_key("grp", cx));
+    first(&v, "120", cx);
+    click_sort(&v, 0, false, cx);
+    first(&v, "1", cx);
 }
 
 #[gpui_kit::test]
@@ -312,7 +354,7 @@ mod gated {
         fn page(
             &self,
             _filter: Option<FilterSet>,
-            _sort: Option<PageSort>,
+            _sort: Vec<PageSort>,
             offset: u64,
             _limit: u64,
             _catalog: ColumnCatalog,

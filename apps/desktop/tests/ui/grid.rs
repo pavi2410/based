@@ -56,3 +56,18 @@ fn the_selection_follows_its_rows_through_a_sort(cx: &mut TestAppContext) {
         assert_eq!(first_column(&grid.rows_to_copy(0)), ["1"]);
     });
 }
+
+#[gpui_kit::test]
+fn a_menu_sort_replaces_the_sort_in_effect(cx: &mut TestAppContext) {
+    let (win, table) = open_grid(cx, &[&[1, 2], &[2, 1], &[3, 3]]);
+    let sort = |col, ascending, cx: &mut TestAppContext| {
+        cx.update_window(win, |_, window, cx| {
+            table.update(cx, |t, cx| sort_column(t, col, ascending, window, cx));
+        })
+        .unwrap();
+        settle(cx);
+        table.read_with(cx, |t, _| first_column(&t.delegate().rows))
+    };
+    assert_eq!(sort(0, false, cx), ["3", "2", "1"]);
+    assert_eq!(sort(1, true, cx), ["2", "1", "3"]);
+}

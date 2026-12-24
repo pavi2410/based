@@ -38,6 +38,17 @@ fn settings_window_opens_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn settings_asked_for_twice_while_opening_opens_once(cx: &mut TestAppContext) {
+    setup(cx);
+    cx.update(|cx| {
+        open_settings(cx);
+        open_settings(cx);
+    });
+    settle(cx);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+}
+
+#[gpui_kit::test]
 fn table_switch_persists(cx: &mut TestAppContext) {
     setup(cx);
     assert!(cx.update(|cx| prefs::table_prefs(cx).col_resizable));

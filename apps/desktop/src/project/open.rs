@@ -126,13 +126,19 @@ pub fn request_open_project_in_window(root: PathBuf, cx: &mut App) {
 /// already has it.
 pub fn open_project_in_new_window(root: PathBuf, cx: &mut App) {
     prefs::record_opened_project(root.clone(), cx);
-    if let Err(e) = launch::open_project_window(root, cx) {
-        notify::push_error(
-            cx,
-            "Open Project",
-            format!("Could not open a window: {e:#}"),
-        );
-    }
+    let opening = launch::open_project_window(root, cx);
+    cx.spawn(async move |cx| {
+        if let Err(e) = opening.await {
+            cx.update(|cx| {
+                notify::push_error(
+                    cx,
+                    "Open Project",
+                    format!("Could not open a window: {e:#}"),
+                );
+            });
+        }
+    })
+    .detach();
 }
 
 /// Show a queued project-switch dialog during render (mirrors quit flow).

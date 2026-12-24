@@ -6,9 +6,8 @@
 //! opening a duplicate.
 //!
 //! Lifecycle:
-//! - Each opener calls [`AuxWindows::focus_existing`] first; if it returns
-//!   `true`, the new window is **not** opened.
-//! - On successful `cx.open_window`, the opener calls [`AuxWindows::insert`].
+//! - [`AuxWindows::open`] focuses the window if it is open, does nothing while it
+//!   is opening, and otherwise requests it.
 //! - The global `cx.on_window_closed` listener in `main.rs` calls
 //!   [`AuxWindows::on_window_closed`] to clear stale entries.
 //! - When the main workspace window closes, [`PopOutManager::on_any_window_closed`]
@@ -16,8 +15,13 @@
 //!   `cx.quit()`, matching the pop-out window behavior.
 
 use std::collections::HashMap;
+use std::mem;
 
-use gpui_kit::{AnyWindowHandle, App, BorrowAppContext, Global, WindowId};
+use gpui_kit::{
+    AnyWindowHandle, App, BorrowAppContext, Entity, Global, Render, Window, WindowId, WindowOptions,
+};
+
+use super::window_slot::{WindowSlot, activate};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum AuxKind {
@@ -27,7 +31,7 @@ pub enum AuxKind {
 
 #[derive(Default)]
 pub struct AuxWindows {
-    windows: HashMap<AuxKind, AnyWindowHandle>,
+    windows: HashMap<AuxKind, WindowSlot>,
 }
 
 impl Global for AuxWindows {}
@@ -37,33 +41,52 @@ impl AuxWindows {
         cx.set_global(Self::default());
     }
 
-    /// If a window for `kind` is already open, activate it and return `true`.
-    pub fn focus_existing(kind: AuxKind, cx: &mut App) -> bool {
-        let Some(handle) = cx.global::<Self>().windows.get(&kind).copied() else {
-            return false;
-        };
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
-        true
-    }
-
-    pub fn insert(kind: AuxKind, handle: AnyWindowHandle, cx: &mut App) {
+    /// Open the window for `kind`, or focus the one already open.
+    pub fn open<V: Render>(
+        kind: AuxKind,
+        options: WindowOptions,
+        cx: &mut App,
+        build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    ) {
+        if let Some(slot) = cx.global::<Self>().windows.get(&kind) {
+            if let Some(handle) = slot.handle() {
+                activate(handle, cx);
+            }
+            return;
+        }
+        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            let handle = window.window_handle();
+            cx.update_global(|m: &mut Self, _| {
+                if let Some(slot) = m.windows.get_mut(&kind) {
+                    slot.set_open(handle);
+                }
+            });
+            build(window, cx)
+        });
+        let task = cx.spawn(async move |cx| {
+            if let Err(err) = opening.await {
+                log::warn!("{kind:?} window: {err:#}");
+                cx.update(|cx| cx.update_global(|m: &mut Self, _| m.windows.remove(&kind)));
+            }
+        });
         cx.update_global(|m: &mut Self, _| {
-            m.windows.insert(kind, handle);
+            m.windows.insert(kind, WindowSlot::Opening(task));
         });
     }
 
     /// Drop any entries whose handle matches `closed`. Called for every window close.
     pub fn on_window_closed(closed: WindowId, cx: &mut App) {
         cx.update_global(|m: &mut Self, _| {
-            m.windows.retain(|_, h| h.window_id() != closed);
+            m.windows.retain(|_, slot| !slot.is_window(closed));
         });
     }
 
     /// Close every tracked aux window. Called from `PopOutManager::on_any_window_closed`
     /// when the main workspace window closes, before `cx.quit()`.
     pub fn close_all(cx: &mut App) {
-        let handles: Vec<AnyWindowHandle> = cx.global::<Self>().windows.values().copied().collect();
-        cx.update_global(|m: &mut Self, _| m.windows.clear());
+        let windows = cx.update_global(|m: &mut Self, _| mem::take(&mut m.windows));
+        let handles: Vec<AnyWindowHandle> =
+            windows.values().filter_map(WindowSlot::handle).collect();
         for h in handles {
             let _ = h.update(cx, |_, window, _| window.remove_window());
         }

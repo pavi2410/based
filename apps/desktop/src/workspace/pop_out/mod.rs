@@ -22,6 +22,7 @@ pub(crate) use gpui_kit::component::dock::PanelControl;
 
 use super::dock_utils::{center_panel_by_id, center_tab_group_count};
 use crate::app::shell::{APP_NAME, identified_window_options, titled_titlebar};
+use crate::app::window_slot::{WindowSlot, activate};
 use crate::bindings::{
     CloseAllTabs, CloseCleanTabs, CloseOtherTabs, CloseTab, CloseTabsLeft, CloseTabsRight, PinTab,
     SplitPaneBottom, SplitPaneLeft, SplitPaneRight, SplitPaneTop,
@@ -36,9 +37,8 @@ pub trait PopOutWindowTitle: Panel {
 }
 
 /// A panel shown in a window of its own, and the workspace window it belongs to.
-#[derive(Clone, Copy)]
 struct PopOut {
-    handle: AnyWindowHandle,
+    window: WindowSlot,
     owner: WindowId,
 }
 
@@ -65,10 +65,10 @@ impl PopOutManager {
                 .windows
                 .values()
                 .filter(|p| p.owner == closed)
-                .map(|p| p.handle)
+                .filter_map(|p| p.window.handle())
                 .collect();
             m.windows
-                .retain(|_, p| p.owner != closed && p.handle.window_id() != closed);
+                .retain(|_, p| p.owner != closed && !p.window.is_window(closed));
             orphans
         });
         for handle in orphans {
@@ -275,10 +275,10 @@ pub fn append_pop_out_to_panel_menu<T: Panel + PopOutWindowTitle + 'static>(
                 };
                 let panel_id = ent.entity_id();
 
-                if let Some(existing) = PopOutManager::global(app).windows.get(&panel_id).copied() {
-                    let _ = existing
-                        .handle
-                        .update(app, |_, window, _| window.activate_window());
+                if let Some(existing) = PopOutManager::global(app).windows.get(&panel_id) {
+                    if let Some(handle) = existing.window.handle() {
+                        activate(handle, app);
+                    }
                     return;
                 }
                 let Some(owner) = Workspaces::window_for_panel(panel_id, app) else {
@@ -300,7 +300,7 @@ pub fn append_pop_out_to_panel_menu<T: Panel + PopOutWindowTitle + 'static>(
                     origin,
                     size: size(px(960.0), px(640.0)),
                 };
-                match gpui_kit::open_window(
+                let opening = gpui_kit::open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(pop_bounds)),
                         titlebar: Some(titled_titlebar(title_for_window.clone())),
@@ -308,18 +308,29 @@ pub fn append_pop_out_to_panel_menu<T: Panel + PopOutWindowTitle + 'static>(
                     },
                     app,
                     move |win, cx| {
+                        let handle = win.window_handle();
+                        PopOutManager::update_global(cx, |m, _| {
+                            if let Some(pop_out) = m.windows.get_mut(&panel_id) {
+                                pop_out.window.set_open(handle);
+                            }
+                        });
                         Theme::change(Theme::global(cx).mode, Some(win), cx);
                         win.set_window_title(&title_for_window);
                         ent.clone()
                     },
-                ) {
-                    Ok((any, _)) => {
-                        PopOutManager::update_global(app, |m, _| {
-                            m.windows.insert(panel_id, PopOut { handle: any, owner });
+                );
+                let task = app.spawn(async move |cx| {
+                    if let Err(err) = opening.await {
+                        log::warn!("pop-out window: {err:#}");
+                        cx.update(|cx| {
+                            PopOutManager::update_global(cx, |m, _| m.windows.remove(&panel_id))
                         });
                     }
-                    Err(err) => log::warn!("pop-out window: {err:#}"),
-                }
+                });
+                PopOutManager::update_global(app, |m, _| {
+                    let window = WindowSlot::Opening(task);
+                    m.windows.insert(panel_id, PopOut { window, owner });
+                });
             }),
         )
 }

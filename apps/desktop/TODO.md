@@ -15,4 +15,4 @@ Tracked after GUI Open Project (in-place switch + new-process window). Data mode
 
 Upstream parity for center editor tabs. Today: Close tab in panel ⋯ menu and ⌘W / Ctrl+W; Home respawns when the last tab closes. See `CLAUDE.md` (Tab strip).
 
-- [ ] **Per-tab × and overflow chevron** — [gpui-kit](https://github.com/longbridge/gpui-kit) `TabPanel` API (Tabs-demo parity); no fork in this repo. Optional release-note mention until shipped.
+- [ ] **Overflow chevron labels** — [gpui-kit](https://github.com/longbridge/gpui-kit) 1.1 shows the menu but names every dock tab "Unnamed"; needs an upstream fix.

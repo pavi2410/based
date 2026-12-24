@@ -104,12 +104,12 @@ pub fn open_window(
     cx: &mut TestAppContext,
     workspace_env: WorkspaceEnv,
 ) -> (AnyWindowHandle, Entity<Workspace>) {
-    let opened = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         let bounds = Bounds {
             origin: Point::default(),
             size: size(px(1200.), px(800.)),
         };
-        let (window, ws) = gpui_kit::open_window(
+        gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -117,12 +117,13 @@ pub fn open_window(
             cx,
             |window, cx| cx.new(|cx| Workspace::with_env(workspace_env, window, cx)),
         )
-        .expect("open workspace window");
-        let _: WindowHandle<Root> = window.downcast().expect("Root");
-        (window, ws)
     });
+    let (win, ws) = cx
+        .foreground_executor()
+        .block_test(opening)
+        .expect("open workspace window");
+    let _: WindowHandle<Root> = win.downcast().expect("Root");
     // Key bindings route through the focused element.
-    let (win, ws) = opened;
     cx.update_window(win, |_, window, cx| {
         ws.read(cx).focus_handle(cx).focus(window, cx);
         window.render_frame(cx);

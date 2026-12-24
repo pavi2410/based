@@ -98,8 +98,8 @@ fn opening_an_open_project_reuses_its_window(cx: &mut TestAppContext) {
     init_app(cx, &no_project_env().personal_root);
     let _ = open_window(cx, project_env(a.path()));
     let before = cx.update(|cx| cx.windows().len());
-    cx.update(|cx| launch::open_project_window(a.path().to_path_buf(), cx))
-        .unwrap();
+    let opening = cx.update(|cx| launch::open_project_window(a.path().to_path_buf(), cx));
+    cx.foreground_executor().block_test(opening).unwrap();
     assert_eq!(cx.update(|cx| cx.windows().len()), before);
 }
 

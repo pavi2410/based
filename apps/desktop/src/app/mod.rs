@@ -11,3 +11,4 @@ pub mod quit;
 pub mod shell;
 pub mod toml_file;
 pub mod updater;
+pub mod window_slot;

@@ -52,6 +52,7 @@ desktop-template = "linux/based.desktop"
 section = "database"
 depends = [
   "libssl3",
+  "libdbus-1-3",
   "libfontconfig1",
   "libvulkan1",
   "libwayland-client0",

@@ -10,6 +10,8 @@ publish = false
 anyhow = { workspace = true }
 based-core = { path = "../based-core" }
 redis = { workspace = true }
+# Only to pick the TLS crypto provider; keep on the version `redis` uses.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { workspace = true }
 
 [dev-dependencies]

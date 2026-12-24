@@ -243,10 +243,8 @@ pub fn open_home(cx: &mut App) {
 
 /// Open the About window, or focus the existing one if already open.
 pub fn open_about(cx: &mut App) {
-    if AuxWindows::focus_existing(AuxKind::About, cx) {
-        return;
-    }
-    let opened = gpui_kit::open_window(
+    AuxWindows::open(
+        AuxKind::About,
         WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, about_window_size(), cx)),
             titlebar: Some(titled_titlebar("About Based")),
@@ -262,12 +260,6 @@ pub fn open_about(cx: &mut App) {
             cx.new(AboutWindow::new)
         },
     );
-    match opened {
-        Ok((any, _)) => {
-            AuxWindows::insert(AuxKind::About, any, cx);
-        }
-        Err(err) => log::warn!("about window: {err:#}"),
-    }
 }
 
 /// Open the Settings window, or focus the existing one if already open.
@@ -278,10 +270,8 @@ pub fn open_about(cx: &mut App) {
 /// work). Operating on `&mut App` directly avoids opening a window while
 /// inside another window's update callback.
 pub fn open_settings(cx: &mut App) {
-    if AuxWindows::focus_existing(AuxKind::Settings, cx) {
-        return;
-    }
-    let opened = gpui_kit::open_window(
+    AuxWindows::open(
+        AuxKind::Settings,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(120.0), px(120.0)),
@@ -298,12 +288,6 @@ pub fn open_settings(cx: &mut App) {
             cx.new(SettingsWindow::new)
         },
     );
-    match opened {
-        Ok((any, _)) => {
-            AuxWindows::insert(AuxKind::Settings, any, cx);
-        }
-        Err(err) => log::warn!("settings window: {err:#}"),
-    }
 }
 
 #[cfg(test)]

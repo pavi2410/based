@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Now built on the official GPUI release (0.3) through gpui-kit 1.1.
+- Tab strip shows a menu button when the tabs do not fit; its entries read "Unnamed" until gpui-kit labels dock tabs.
+- Dependencies updated; the MongoDB driver is now 3.11.
+
 ## v2026.10.0
 
 ### Added

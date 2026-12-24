@@ -87,12 +87,10 @@ async fn start_echo() -> u16 {
 async fn start_ssh(server_key: PrivateKey, client_pubkey: PublicKey) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = Config {
-        auth_rejection_time: Duration::from_millis(1),
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        keys: vec![server_key],
-        ..Default::default()
-    };
+    let mut config = Config::default();
+    config.auth_rejection_time = Duration::from_millis(1);
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    config.keys = vec![server_key];
     let mut server = ForwardServer { client_pubkey };
     tokio::spawn(async move {
         let _ = server.run_on_socket(Arc::new(config), &listener).await;

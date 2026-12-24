@@ -316,9 +316,7 @@ pub fn render_grid_cell(
                 .child(formatted);
             if show_raw_tooltip {
                 let tooltip_raw = raw;
-                cell = cell.hoverable_tooltip(move |w, app| {
-                    Tooltip::new(tooltip_raw.clone()).build(w, app)
-                });
+                cell = cell.tooltip(move |w, app| Tooltip::new(tooltip_raw.clone()).build(w, app));
             }
             cell.into_any_element()
         }
@@ -348,9 +346,7 @@ pub fn render_grid_cell(
                             })
                             .child(if value { "true" } else { "false" }),
                     )
-                    .hoverable_tooltip(move |w, app| {
-                        Tooltip::new(tooltip_label.clone()).build(w, app)
-                    })
+                    .tooltip(move |w, app| Tooltip::new(tooltip_label.clone()).build(w, app))
                     .into_any_element()
             } else {
                 cell_chrome(cx)
@@ -397,7 +393,7 @@ pub fn render_grid_cell(
                 .w_full()
                 .text_color(theme.foreground)
                 .child(display)
-                .hoverable_tooltip(move |w, app| {
+                .tooltip(move |w, app| {
                     let text = full.clone();
                     Tooltip::element(move |_, _| {
                         div()

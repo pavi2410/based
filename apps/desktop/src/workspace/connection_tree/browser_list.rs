@@ -78,6 +78,7 @@ impl BrowserListDelegate {
     }
 
     /// Object rows currently visible (after search and schema expansion).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn visible_objects(&self) -> Vec<DbObject> {
         self.rows
             .iter()
@@ -89,6 +90,7 @@ impl BrowserListDelegate {
     }
 
     /// Text of the status row ("Connecting…", "Not connected", …), if shown.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn status(&self) -> Option<String> {
         self.rows.iter().find_map(|r| match r {
             BrowserRow::Status { message, .. } => Some(message.to_string()),

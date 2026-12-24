@@ -298,11 +298,13 @@ impl QueryEditorPanel {
     }
 
     /// How many result sets the last run produced.
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::workspace::panels) fn result_count(&self) -> usize {
         self.last_run.results.len()
     }
 
     /// Which of them the grid shows.
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::workspace::panels) fn active_result(&self) -> usize {
         self.last_run.active
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::widgets::{field_error_text, input_with_error};
 
 impl ConnectionWizardPanel {
     pub(super) fn postgres_fields(&self, v: Div, muted: Hsla, cx: &Context<Self>) -> Div {
@@ -8,13 +9,21 @@ impl ConnectionWizardPanel {
                 .child(labeled_field(
                     "Host",
                     muted,
-                    Input::new(&self.host).cleanable(true).aria_label("Host"),
+                    input_with_error(
+                        Input::new(&self.host).cleanable(true).aria_label("Host"),
+                        self.field_error(WizardField::Host),
+                        cx,
+                    ),
                 ))
                 .child(labeled_fixed(
                     "Port",
                     muted,
                     96.0,
-                    Input::new(&self.port).cleanable(true).aria_label("Port"),
+                    input_with_error(
+                        Input::new(&self.port).cleanable(true).aria_label("Port"),
+                        self.field_error(WizardField::Port),
+                        cx,
+                    ),
                 )),
         )
         .child(labeled_field(
@@ -81,6 +90,7 @@ impl ConnectionWizardPanel {
                         .checked(self.ssh_enabled)
                         .on_click(cx.listener(|panel, checked, _, cx| {
                             panel.ssh_enabled = *checked;
+                            panel.recheck_fields(cx);
                             cx.notify();
                         })),
                 ),
@@ -92,26 +102,38 @@ impl ConnectionWizardPanel {
                     .child(labeled_field(
                         "SSH host",
                         muted,
-                        Input::new(&self.ssh_host)
-                            .cleanable(true)
-                            .aria_label("SSH host"),
+                        input_with_error(
+                            Input::new(&self.ssh_host)
+                                .cleanable(true)
+                                .aria_label("SSH host"),
+                            self.field_error(WizardField::SshHost),
+                            cx,
+                        ),
                     ))
                     .child(labeled_fixed(
                         "SSH port",
                         muted,
                         96.0,
-                        Input::new(&self.ssh_port)
-                            .cleanable(true)
-                            .aria_label("SSH port"),
+                        input_with_error(
+                            Input::new(&self.ssh_port)
+                                .cleanable(true)
+                                .aria_label("SSH port"),
+                            self.field_error(WizardField::SshPort),
+                            cx,
+                        ),
                     )),
             )
             .child(labeled_field(
                 "SSH user",
                 muted,
-                Input::new(&self.ssh_user)
-                    .content_type(InputContentType::Username)
-                    .cleanable(true)
-                    .aria_label("SSH user"),
+                input_with_error(
+                    Input::new(&self.ssh_user)
+                        .content_type(InputContentType::Username)
+                        .cleanable(true)
+                        .aria_label("SSH user"),
+                    self.field_error(WizardField::SshUser),
+                    cx,
+                ),
             ))
             .child(
                 v_flex()
@@ -155,11 +177,15 @@ impl ConnectionWizardPanel {
         v.child(labeled_field(
             "URI",
             muted,
-            Input::new(&self.mongo_uri)
-                .content_type(InputContentType::Url)
-                .cleanable(true)
-                .aria_label("Connection URI")
-                .font_family(prefs::code_font_family(cx)),
+            input_with_error(
+                Input::new(&self.mongo_uri)
+                    .content_type(InputContentType::Url)
+                    .cleanable(true)
+                    .aria_label("Connection URI")
+                    .font_family(prefs::code_font_family(cx)),
+                self.field_error(WizardField::MongoUri),
+                cx,
+            ),
         ))
         .child(labeled_field(
             "Database (optional)",
@@ -174,11 +200,15 @@ impl ConnectionWizardPanel {
         v.child(labeled_field(
             "URL",
             muted,
-            Input::new(&self.redis_url)
-                .content_type(InputContentType::Url)
-                .cleanable(true)
-                .aria_label("Connection URL")
-                .font_family(prefs::code_font_family(cx)),
+            input_with_error(
+                Input::new(&self.redis_url)
+                    .content_type(InputContentType::Url)
+                    .cleanable(true)
+                    .aria_label("Connection URL")
+                    .font_family(prefs::code_font_family(cx)),
+                self.field_error(WizardField::RedisUrl),
+                cx,
+            ),
         ))
         .child(
             div()
@@ -210,6 +240,10 @@ impl ConnectionWizardPanel {
                                     panel.browse_sqlite(window, cx);
                                 })),
                         ),
+                )
+                .children(
+                    self.field_error(WizardField::SqlitePath)
+                        .map(|message| field_error_text(message, cx)),
                 ),
         )
         .child(

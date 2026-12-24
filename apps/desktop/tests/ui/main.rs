@@ -15,3 +15,4 @@ mod tabs;
 mod tree;
 mod viewer;
 mod windows;
+mod wizard;

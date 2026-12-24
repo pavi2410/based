@@ -1,6 +1,10 @@
 //! Shared labeled inputs for connection wizards.
 
-use gpui_kit::component::{ActiveTheme, h_flex, input::InputState, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, Sizable as _, h_flex,
+    input::{Input, InputState},
+    v_flex,
+};
 use gpui_kit::{
     App, Context, Entity, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*,
@@ -50,6 +54,25 @@ fn labeled_field_inner(title: &str, muted: Hsla, input: impl IntoElement) -> gpu
                 .child(SharedString::from(title.to_string())),
         )
         .child(div().w_full().child(input))
+}
+
+/// An input with what is wrong with it underneath, for use inside [`labeled_field`].
+pub fn input_with_error(input: Input, error: Option<&'static str>, cx: &App) -> impl IntoElement {
+    v_flex()
+        .w_full()
+        .gap_1()
+        .child(input.when(error.is_some(), |i| i.border_color(cx.theme().danger)))
+        .children(error.map(|message| field_error_text(message, cx)))
+}
+
+/// A validation message, with an icon so it doesn't rely on color alone.
+pub fn field_error_text(message: &'static str, cx: &App) -> impl IntoElement {
+    h_flex()
+        .gap_1()
+        .text_xs()
+        .text_color(cx.theme().danger)
+        .child(Icon::new(IconName::CircleX).xsmall())
+        .child(div().min_w_0().child(message))
 }
 
 /// Form section header: small caps label with a hairline running to the edge.

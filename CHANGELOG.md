@@ -4,6 +4,10 @@
 
 ### Added
 - Result grids: select several rows from the strip on their left (⌘/Ctrl-click, Shift-click) and copy them as TSV or JSON. Query results and MongoDB documents get the right-click copy menu too.
+- Connection form: a missing host, file or URL, or a port that isn't one, is marked on its field and stops Test, Connect and Save.
+
+### Fixed
+- An invalid port in the connection form or a pasted Postgres URL was silently replaced with 5432 (22 for SSH).
 
 ### Changed
 - Copied rows keep column order and JSON types; in TSV a NULL is an empty field and values with tabs or line breaks are quoted.

@@ -47,9 +47,9 @@ use crate::workspace::connection_destination::{
 };
 use crate::workspace::tabs::kind::names;
 use crate::workspace::wizard_logic::{
-    AI_CHOICES, add_wizard_tag, can_edit_saved_connection, remove_wizard_tag,
-    save_label_from_config, ssl_mode_from_toggle, ssl_on_choice, ssl_toggle_enabled,
-    wizard_session_id,
+    AI_CHOICES, FieldChecks, FieldError, WizardField, add_wizard_tag, can_edit_saved_connection,
+    remove_wizard_tag, save_label_from_config, ssl_mode_from_toggle, ssl_on_choice,
+    ssl_toggle_enabled, wizard_session_id,
 };
 
 mod actions;
@@ -82,6 +82,8 @@ enum Stage {
 
 pub enum WizardStatus {
     Idle,
+    /// The last attempt was stopped by these fields; editing re-checks them.
+    Invalid(Vec<FieldError>),
     /// Holds the running test: leaving this status (engine change, URI, Connect, Save)
     /// drops the task, so a late result can't land on a newer status.
     Testing(Task<()>),
@@ -182,11 +184,11 @@ impl ConnectionWizardPanel {
         })
         .detach();
 
-        Self {
+        let panel = Self {
             focus_handle: cx.focus_handle(),
             engine,
             host: new_field(window, cx, "localhost", "Host"),
-            port: new_field(window, cx, "5432", "Port"),
+            port: new_field(window, cx, "5432", "5432"),
             database: new_field(window, cx, "postgres", "Database"),
             username: new_field(window, cx, "postgres", "Username"),
             password: cx.new(|cx| {
@@ -238,6 +240,29 @@ impl ConnectionWizardPanel {
             paste,
             paste_error: None,
             tab_label: "New connection".into(),
+        };
+        for field in WizardField::ALL {
+            cx.subscribe(panel.input(field), |panel, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    panel.recheck_fields(cx);
+                }
+            })
+            .detach();
+        }
+        panel
+    }
+
+    /// The input behind a checked field.
+    pub fn input(&self, field: WizardField) -> &Entity<InputState> {
+        match field {
+            WizardField::Host => &self.host,
+            WizardField::Port => &self.port,
+            WizardField::SshHost => &self.ssh_host,
+            WizardField::SshPort => &self.ssh_port,
+            WizardField::SshUser => &self.ssh_user,
+            WizardField::MongoUri => &self.mongo_uri,
+            WizardField::RedisUrl => &self.redis_url,
+            WizardField::SqlitePath => &self.sqlite_path,
         }
     }
 

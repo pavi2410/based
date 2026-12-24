@@ -101,7 +101,7 @@ impl ConnectionWizardPanel {
         }
     }
 
-    pub(super) fn current_ssh(&self, cx: &App) -> Option<SshTunnelConfig> {
+    fn current_ssh(&self, checks: &mut FieldChecks, cx: &App) -> Option<SshTunnelConfig> {
         if !self.ssh_enabled {
             return None;
         }
@@ -109,9 +109,17 @@ impl ConnectionWizardPanel {
         let key_passphrase = self.ssh_key_passphrase.read(cx).value().to_string();
         Some(SshTunnelConfig {
             endpoint: SshEndpoint {
-                host: self.ssh_host.read(cx).value().to_string(),
-                port: self.ssh_port.read(cx).value().parse().unwrap_or(22),
-                user: self.ssh_user.read(cx).value().to_string(),
+                host: checks.required(
+                    WizardField::SshHost,
+                    &self.ssh_host.read(cx).value(),
+                    "Enter the bastion host",
+                ),
+                port: checks.port(WizardField::SshPort, &self.ssh_port.read(cx).value(), 22),
+                user: checks.required(
+                    WizardField::SshUser,
+                    &self.ssh_user.read(cx).value(),
+                    "Enter the SSH user",
+                ),
                 key_path: nonempty_opt(&key_path),
             },
             key_passphrase: Some(Secret::new(key_passphrase)).filter(|p| !p.is_empty()),
@@ -131,44 +139,96 @@ impl ConnectionWizardPanel {
         ssl_mode_from_toggle(self.ssl_enabled, selected)
     }
 
-    pub(super) fn config(&self, cx: &App) -> ConnectionConfig {
-        match self.current_engine(cx) {
+    /// The engine fields as a config, or every field that stops it from being used.
+    pub fn config(&self, cx: &App) -> Result<ConnectionConfig, Vec<FieldError>> {
+        let mut checks = FieldChecks::default();
+        let config = match self.current_engine(cx) {
             EngineKind::Postgres => ConnectionConfig::Postgres(PostgresConfig {
-                host: self.host.read(cx).value().to_string(),
-                port: self.port.read(cx).value().parse().unwrap_or(5432u16),
+                host: checks.required(
+                    WizardField::Host,
+                    &self.host.read(cx).value(),
+                    "Enter a host",
+                ),
+                port: checks.port(WizardField::Port, &self.port.read(cx).value(), 5432),
                 database: self.database.read(cx).value().to_string(),
                 username: self.username.read(cx).value().to_string(),
                 password: Secret::new(self.password.read(cx).value().to_string()),
                 ssl_mode: self.current_ssl_mode(cx),
-                ssh: self.current_ssh(cx),
+                ssh: self.current_ssh(&mut checks, cx),
             }),
             EngineKind::MongoDB => {
                 let database = self.mongo_database.read(cx).value().to_string();
                 ConnectionConfig::MongoDB(MongoConfig {
-                    uri: self.mongo_uri.read(cx).value().to_string(),
+                    uri: checks.required(
+                        WizardField::MongoUri,
+                        &self.mongo_uri.read(cx).value(),
+                        "Enter a connection URI",
+                    ),
                     database: nonempty_opt(&database),
                     auth_source: None,
                 })
             }
             EngineKind::Redis => ConnectionConfig::Redis(RedisConfig {
-                url: self.redis_url.read(cx).value().to_string(),
+                url: checks.required(
+                    WizardField::RedisUrl,
+                    &self.redis_url.read(cx).value(),
+                    "Enter a connection URL",
+                ),
             }),
             EngineKind::SQLite => ConnectionConfig::SQLite(SqliteConfig {
-                path: PathBuf::from(self.sqlite_path.read(cx).value().as_ref()),
+                path: PathBuf::from(checks.required(
+                    WizardField::SqlitePath,
+                    &self.sqlite_path.read(cx).value(),
+                    "Choose a database file",
+                )),
                 read_only: self.sqlite_read_only,
                 pragma: self.sqlite_pragma,
             }),
-        }
+        };
+        checks.finish(config)
     }
 
     /// The form as a connection: the Name field (or a name derived from the
     /// engine fields when it is blank), the config and the tags.
-    pub(super) fn draft(&self, cx: &App) -> ConnectionDraft {
-        let config = self.config(cx);
-        ConnectionDraft {
-            label: save_label_from_config(self.name.read(cx).value().as_ref(), &config),
-            config,
-            tags: self.tags.clone(),
+    ///
+    /// `None` when a field is unusable; the status then says which.
+    pub(super) fn checked_draft(&mut self, cx: &mut Context<Self>) -> Option<ConnectionDraft> {
+        match self.config(cx) {
+            Ok(config) => Some(ConnectionDraft {
+                label: save_label_from_config(self.name.read(cx).value().as_ref(), &config),
+                config,
+                tags: self.tags.clone(),
+            }),
+            Err(errors) => {
+                self.status = WizardStatus::Invalid(errors);
+                cx.notify();
+                None
+            }
+        }
+    }
+
+    /// After an edit, drop the errors it fixed.
+    pub(super) fn recheck_fields(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.status, WizardStatus::Invalid(_)) {
+            self.status = match self.config(cx) {
+                Ok(_) => WizardStatus::Idle,
+                Err(errors) => WizardStatus::Invalid(errors),
+            };
+            cx.notify();
+        }
+    }
+
+    pub fn status(&self) -> &WizardStatus {
+        &self.status
+    }
+
+    /// What is wrong with `field`, after an attempt it stopped.
+    pub fn field_error(&self, field: WizardField) -> Option<&'static str> {
+        match &self.status {
+            WizardStatus::Invalid(errors) => {
+                errors.iter().find(|e| e.field == field).map(|e| e.message)
+            }
+            _ => None,
         }
     }
 

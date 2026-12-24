@@ -151,6 +151,7 @@ impl ConnectionWizardPanel {
                 .on_click(cx.listener(move |panel, _, window, cx| {
                     panel.choose_engine(engine, window, cx);
                 }))
+                .test_support()
         });
         let [pg, mongo, sqlite, redis] = cards;
 

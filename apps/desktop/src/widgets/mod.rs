@@ -44,4 +44,7 @@ pub use kbd::*;
 pub use layout::*;
 pub use metadata_pill::*;
 pub use panel::*;
-pub use wizard_fields::{form_section, labeled_field, labeled_fixed, new_field, set_field};
+pub use wizard_fields::{
+    field_error_text, form_section, input_with_error, labeled_field, labeled_fixed, new_field,
+    set_field,
+};

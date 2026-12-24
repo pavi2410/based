@@ -2,7 +2,9 @@ use super::*;
 
 impl ConnectionWizardPanel {
     pub(super) fn test_connection(&mut self, cx: &mut Context<Self>) {
-        let config = self.config(cx);
+        let Some(ConnectionDraft { config, .. }) = self.checked_draft(cx) else {
+            return;
+        };
         let task = match &config {
             ConnectionConfig::Postgres(cfg) => PgConnection::test(cfg, cx),
             ConnectionConfig::MongoDB(cfg) => MongoConnection::test(cfg, cx),
@@ -18,8 +20,10 @@ impl ConnectionWizardPanel {
     }
 
     pub(super) fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.checked_draft(cx) else {
+            return;
+        };
         self.status = WizardStatus::Connecting;
-        let draft = self.draft(cx);
         let key = Uuid::new_v4().to_string();
         let session_id = wizard_session_id(self.session_id.as_ref(), &key);
         self.session_id = Some(session_id.clone());
@@ -57,6 +61,9 @@ impl ConnectionWizardPanel {
     }
 
     pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.checked_draft(cx) else {
+            return;
+        };
         let destination = match resolve_wizard_destination(
             Workspaces::project_for_panel(cx.entity_id(), cx).is_some_and(|p| p.is_open()),
             self.destination,
@@ -74,12 +81,11 @@ impl ConnectionWizardPanel {
             return;
         };
         self.status = WizardStatus::Saving;
-        let draft = self.draft(cx);
         let label = draft.label.clone();
         let session_id = self.session_id.clone();
         let result = ws.update(cx, |workspace, cx| {
             workspace.save_wizard_connection(
-                draft,
+                draft.clone(),
                 destination,
                 session_id,
                 self.current_ai(cx),
@@ -91,7 +97,7 @@ impl ConnectionWizardPanel {
                 self.session_id = Some(id);
                 self.tab_label = label.into();
                 if reconnect {
-                    self.reconnect_saved(window, cx);
+                    self.reconnect_saved(draft, window, cx);
                 } else {
                     self.status = WizardStatus::Saved;
                 }
@@ -101,13 +107,17 @@ impl ConnectionWizardPanel {
         cx.notify();
     }
 
-    pub(super) fn reconnect_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reconnect_saved(
+        &mut self,
+        draft: ConnectionDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session_id) = self.session_id.clone() else {
             self.status = WizardStatus::Saved;
             return;
         };
         self.status = WizardStatus::Connecting;
-        let draft = self.draft(cx);
         let task = open_connection(draft.config.clone(), cx);
         let panel_id = cx.entity_id();
         cx.spawn_in(window, async move |this, cx| {

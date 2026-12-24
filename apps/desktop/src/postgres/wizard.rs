@@ -38,7 +38,11 @@ pub(crate) fn parse_postgres_uri(input: &str) -> Option<PostgresConfig> {
         .unwrap_or((after_at, None));
 
     let (host, port) = if let Some((h, p)) = host_part.split_once(':') {
-        (h.to_string(), p.parse().unwrap_or(5432u16))
+        let port = match p {
+            "" => 5432,
+            p => p.parse().ok().filter(|port| *port != 0)?,
+        };
+        (h.to_string(), port)
     } else {
         (host_part.to_string(), 5432u16)
     };
@@ -126,6 +130,14 @@ mod tests {
         assert_eq!(cfg.port, 6543);
         assert_eq!(cfg.database, "analytics");
         assert!(matches!(cfg.ssl_mode, SslMode::Require));
+    }
+
+    #[test]
+    fn a_port_that_is_not_one_is_an_error_not_the_default() {
+        assert!(parse_postgres_uri("postgres://db:54x2/app").is_none());
+        assert!(parse_postgres_uri("postgres://db:0/app").is_none());
+        let blank = parse_postgres_uri("postgres://db:/app").expect("uri should parse");
+        assert_eq!(blank.port, 5432);
     }
 
     #[test]

@@ -22,6 +22,7 @@ impl ConnectionWizardPanel {
         };
         let status: SharedString = match &self.status {
             WizardStatus::Idle => "".into(),
+            WizardStatus::Invalid(_) => "Some fields above need attention.".into(),
             WizardStatus::Testing(_) => "Testing…".into(),
             WizardStatus::TestOk { latency_ms, detail } => {
                 if detail.is_empty() {
@@ -249,9 +250,10 @@ fn status_card(status: &WizardStatus, message: SharedString, cx: &App) -> impl I
         WizardStatus::TestOk { .. } | WizardStatus::ConnectOk | WizardStatus::Saved => {
             (theme.green, theme.green.opacity(0.1))
         }
-        WizardStatus::TestErr(_) | WizardStatus::ConnectErr(_) | WizardStatus::SaveErr(_) => {
-            (theme.red, theme.red.opacity(0.1))
-        }
+        WizardStatus::Invalid(_)
+        | WizardStatus::TestErr(_)
+        | WizardStatus::ConnectErr(_)
+        | WizardStatus::SaveErr(_) => (theme.red, theme.red.opacity(0.1)),
         _ => (theme.muted_foreground, theme.muted.opacity(0.4)),
     };
     let busy = matches!(

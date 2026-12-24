@@ -76,6 +76,82 @@ pub fn save_label_from_config(name: &str, config: &ConnectionConfig) -> String {
 /// SSL off → Disable. On with no/loose mode → Require; keep verify-ca / verify-full.
 /// The SSL select's value for a mode with TLS on: verify modes as themselves,
 /// everything else (`prefer`, `require`) as `require`.
+/// A form field that can stop Test, Connect and Save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WizardField {
+    Host,
+    Port,
+    SshHost,
+    SshPort,
+    SshUser,
+    MongoUri,
+    RedisUrl,
+    SqlitePath,
+}
+
+impl WizardField {
+    pub const ALL: [Self; 8] = [
+        Self::Host,
+        Self::Port,
+        Self::SshHost,
+        Self::SshPort,
+        Self::SshUser,
+        Self::MongoUri,
+        Self::RedisUrl,
+        Self::SqlitePath,
+    ];
+}
+
+/// Why a field can't be used, shown under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldError {
+    pub field: WizardField,
+    pub message: &'static str,
+}
+
+/// Reads form fields and collects what is wrong with them, so one attempt shows
+/// every problem.
+#[derive(Default)]
+pub struct FieldChecks(Vec<FieldError>);
+
+impl FieldChecks {
+    /// The text as typed; an error when it is blank.
+    pub fn required(&mut self, field: WizardField, text: &str, message: &'static str) -> String {
+        if text.trim().is_empty() {
+            self.0.push(FieldError { field, message });
+        }
+        text.to_string()
+    }
+
+    /// A port number. Blank means `default`, which the field shows as its placeholder;
+    /// anything else that isn't a port is an error, never the default.
+    pub fn port(&mut self, field: WizardField, text: &str, default: u16) -> u16 {
+        let text = text.trim();
+        if text.is_empty() {
+            return default;
+        }
+        match text.parse() {
+            Ok(port) if port != 0 => port,
+            _ => {
+                self.0.push(FieldError {
+                    field,
+                    message: "Use 1–65535",
+                });
+                default
+            }
+        }
+    }
+
+    /// `value` when every check passed.
+    pub fn finish<T>(self, value: T) -> Result<T, Vec<FieldError>> {
+        if self.0.is_empty() {
+            Ok(value)
+        } else {
+            Err(self.0)
+        }
+    }
+}
+
 pub fn ssl_on_choice(mode: SslMode) -> SslMode {
     match mode {
         SslMode::VerifyCa | SslMode::VerifyFull => mode,
@@ -441,5 +517,28 @@ mod tests {
             });
         }
         assert!(open_params_changed(&old, &new));
+    }
+
+    #[test]
+    fn field_checks_collect_every_problem() {
+        let mut checks = FieldChecks::default();
+        assert_eq!(checks.port(WizardField::Port, " 6543 ", 5432), 6543);
+        assert_eq!(checks.port(WizardField::SshPort, "", 22), 22);
+        assert_eq!(checks.finish(()), Ok(()));
+
+        let mut checks = FieldChecks::default();
+        checks.required(WizardField::Host, "  ", "Enter a host");
+        checks.port(WizardField::Port, "543x", 5432);
+        checks.port(WizardField::SshPort, "70000", 22);
+        let fields: Vec<_> = checks
+            .finish(())
+            .unwrap_err()
+            .iter()
+            .map(|e| e.field)
+            .collect();
+        assert_eq!(
+            fields,
+            [WizardField::Host, WizardField::Port, WizardField::SshPort]
+        );
     }
 }

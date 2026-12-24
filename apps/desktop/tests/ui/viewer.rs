@@ -218,6 +218,40 @@ fn hiding_a_column_drops_it_and_showing_restores_it(cx: &mut TestAppContext) {
     assert_eq!(v.snap(cx).columns, before.columns);
 }
 
+/// Ids (first column) of the rows a menu opened on `row_ix` would copy.
+fn copied_ids(v: &Viewer, row_ix: usize, cx: &mut TestAppContext) -> Vec<String> {
+    v.panel.read_with(cx, |p, cx| {
+        let table = p.table_state();
+        let rows = table.read(cx).delegate().rows_to_copy(row_ix);
+        rows.iter().map(|r| r[0].display.to_string()).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn copying_takes_every_selected_row_or_the_clicked_one(cx: &mut TestAppContext) {
+    let v = open_viewer(cx, None);
+    v.loaded(cx);
+    let table = v.panel.read_with(cx, |p, _| p.table_state());
+    table.update(cx, |t, cx| t.set_selected_rows([4, 1, 2], cx));
+    settle(cx);
+    assert_eq!(copied_ids(&v, 2, cx), ["2", "3", "5"]);
+    assert_eq!(copied_ids(&v, 7, cx), ["8"], "outside the selection");
+}
+
+#[gpui_kit::test]
+fn a_new_page_drops_the_row_selection(cx: &mut TestAppContext) {
+    let v = open_viewer(cx, None);
+    v.loaded(cx);
+    let table = v.panel.read_with(cx, |p, _| p.table_state());
+    table.update(cx, |t, cx| t.set_selected_rows([0, 1], cx));
+    settle(cx);
+    v.panel.update(cx, |p, cx| p.show_page(2, cx));
+    wait_until(cx, |cx| v.snap(cx).offset == 50 && !v.snap(cx).loading);
+    settle(cx);
+    assert_eq!(table.read_with(cx, |t, cx| t.selected_row_count(cx)), 0);
+    assert_eq!(copied_ids(&v, 0, cx), ["51"]);
+}
+
 /// A source whose pages answer only when the test releases them, so the order replies
 /// arrive in is the test's choice, not the scheduler's.
 mod gated {

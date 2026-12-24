@@ -144,49 +144,24 @@ impl DataViewerPanel {
             let del = this.table.read(cx).delegate();
             let name = del.columns.get(col).map(|c| c.key.to_string());
             let value = del.rows.get(row).and_then(|r| r.get(col)).cloned();
-            let row_text: Vec<String> = del
-                .rows
-                .get(row)
-                .map(|r| r.iter().map(|c| c.display.to_string()).collect())
-                .unwrap_or_default();
-            let headers: Vec<String> = del.columns.iter().map(|c| c.key.to_string()).collect();
             let fk = this.fk_target_for(row, col, cx);
             let is_array = is_array_type(
                 del.column_meta
                     .get(col)
                     .and_then(|m| m.data_type.as_deref()),
             );
-            name.zip(value).map(|(n, v)| {
-                (
-                    n,
-                    v,
-                    row_text,
-                    headers,
-                    fk,
-                    this.self_handle.clone(),
-                    is_array,
-                )
-            })
+            name.zip(value)
+                .map(|(n, v)| (n, v, fk, this.self_handle.clone(), is_array))
         };
-        let Some((name, value, row_text, headers, fk, this, is_array)) = snap else {
+        let Some((name, value, fk, this, is_array)) = snap else {
             return menu;
         };
-        let row_tsv = row_text.join("\t");
-        let row_json =
-            serde_json::to_string_pretty(&headers.iter().zip(&row_text).collect::<HashMap<_, _>>())
-                .unwrap_or_default();
-        let copy = |label: &'static str, text: String| {
-            PopupMenuItem::new(label)
-                .icon(Icon::empty().path("icons/copy.svg"))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                })
+        let menu = {
+            let del = p.read(cx).table.read(cx).delegate();
+            del.copy_row_items(del.copy_value_item(menu, row, col), row)
         };
-        let fv = value.clone();
+        let fv = value;
         let mut menu = menu
-            .item(copy("Copy Value", value.display.to_string()))
-            .item(copy("Copy Row (TSV)", row_tsv))
-            .item(copy("Copy Row (JSON)", row_json))
             .separator()
             .item(filter_item(
                 "Filter by This Value",

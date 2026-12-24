@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+### Added
+- Result grids: select several rows from the strip on their left (⌘/Ctrl-click, Shift-click) and copy them as TSV or JSON. Query results and MongoDB documents get the right-click copy menu too.
+
 ### Changed
+- Copied rows keep column order and JSON types; in TSV a NULL is an empty field and values with tabs or line breaks are quoted.
 - Now built on the official GPUI release (0.3) through gpui-kit 1.1.
 - Tab strip shows a menu button when the tabs do not fit; its entries read "Unnamed" until gpui-kit labels dock tabs.
 - Dependencies updated; the MongoDB driver is now 3.11.

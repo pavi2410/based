@@ -1,13 +1,15 @@
 //! Shared `DataTable` factory and styling for read-only string grids.
 
 use gpui_kit::component::{
-    Sizable,
+    SelectionChange, Sizable,
     table::{DataTable, TableEvent, TableState},
 };
 use gpui_kit::{App, Context, Entity, Window};
 
 use crate::app::prefs;
-use crate::widgets::virtual_table::{RowDelegate, refresh_same_value_highlight};
+use crate::widgets::virtual_table::{
+    RowDelegate, refresh_same_value_highlight, sync_selected_rows,
+};
 
 /// Create a [`TableState`] for string grids with interaction prefs applied.
 pub fn configure_row_table(
@@ -22,8 +24,14 @@ pub fn configure_row_table(
         .col_movable(prefs.col_movable)
         .sortable(prefs.sortable)
         .row_selectable(prefs.row_selectable)
-        .cell_selectable(prefs.cell_selectable);
+        .cell_selectable(prefs.cell_selectable)
+        .multiple(true);
 
+    let selection = state.selection_events().clone();
+    cx.subscribe(&selection, |state, _, _: &SelectionChange, cx| {
+        sync_selected_rows(state, cx);
+    })
+    .detach();
     let entity = cx.entity();
     cx.subscribe(&entity, |this, _, event, cx| {
         apply_same_value_event(this, event, cx);

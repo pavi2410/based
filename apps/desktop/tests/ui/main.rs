@@ -3,6 +3,7 @@
 mod ai;
 mod close;
 mod common;
+mod grid;
 mod inbox;
 mod palette;
 mod project;

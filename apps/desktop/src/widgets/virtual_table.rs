@@ -3,11 +3,12 @@
 // so this is a thin wrapper / type alias for the RowDelegate-based table.
 
 use std::collections::HashSet;
+use std::mem;
 use std::rc::Rc;
 
 use based_core::Value;
 use gpui_kit::component::{
-    StyleSized,
+    SelectionKey, StyleSized,
     menu::{ContextMenuExt, PopupMenu},
     table::{Column, ColumnSort, TableDelegate, TableState},
 };
@@ -106,6 +107,12 @@ pub struct RowDelegate {
     pub columns: Vec<Column>,
     pub column_meta: Vec<ColumnMeta>,
     pub rows: Vec<Vec<Cell>>,
+    /// Identity of each row in `rows`: its position as delivered, so the selection
+    /// follows a row when the grid is sorted.
+    row_ids: Vec<u64>,
+    /// Ids of the selected rows, kept in step by [`sync_selected_rows`]. Menus are built
+    /// while the table state is borrowed, so they read the selection from here.
+    selected: HashSet<u64>,
     pub sort_col: Option<usize>,
     pub sort_asc: bool,
     pub same_value_match: Option<SameValueMatch>,
@@ -121,6 +128,26 @@ pub struct RowDelegate {
     full: Option<FullData>,
 }
 
+impl RowDelegate {
+    /// The rows a menu opened on `row_ix` acts on, in display order: every selected row
+    /// when that row is one of them, otherwise that row alone.
+    pub fn rows_to_copy(&self, row_ix: usize) -> Vec<Vec<Cell>> {
+        let in_selection = self
+            .row_ids
+            .get(row_ix)
+            .is_some_and(|id| self.selected.contains(id));
+        if !in_selection {
+            return self.rows.get(row_ix).cloned().into_iter().collect();
+        }
+        self.row_ids
+            .iter()
+            .zip(&self.rows)
+            .filter(|(id, _)| self.selected.contains(id))
+            .map(|(_, row)| row.clone())
+            .collect()
+    }
+}
+
 impl TableDelegate for RowDelegate {
     fn columns_count(&self, _: &App) -> usize {
         self.columns.len()
@@ -128,6 +155,21 @@ impl TableDelegate for RowDelegate {
 
     fn rows_count(&self, _: &App) -> usize {
         self.rows.len()
+    }
+
+    fn row_key(&self, row_ix: usize, _: &App) -> Option<SelectionKey> {
+        self.row_ids.get(row_ix).copied().map(SelectionKey::from)
+    }
+
+    /// The menu of the row strip, and of a row selection opened from the keyboard.
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        self.copy_row_items(menu, row_ix)
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -170,6 +212,7 @@ impl TableDelegate for RowDelegate {
         let meta = self.column_meta.get(col_ix).cloned().unwrap_or_default();
         let kind = grid_cell_kind(&cell.value, meta.data_type.as_deref(), display.as_ref());
         let cell_size = prefs::table_cell_size(cx);
+        let table = cx.weak_entity();
         let cell = render_grid_cell(kind, display, is_null, row_ix, col_ix, window, cx);
         // Fill the kit cell (`relative` + `w(col_width)`). In-flow `bg` chips
         // to the glyphs and drops the kit left pad. Wash sits on this
@@ -182,12 +225,17 @@ impl TableDelegate for RowDelegate {
             .inset_0()
             .when(highlight, |this| this.bg(same_value::wash_color()))
             .child(div().size_full().table_cell_size(cell_size).child(cell));
-        match menu_fn {
-            Some(f) => el
-                .context_menu(move |menu, window, cx| f(menu, row_ix, col_ix, window, cx))
-                .into_any_element(),
-            None => el.into_any_element(),
-        }
+        el.context_menu(move |menu, window, cx| match &menu_fn {
+            Some(f) => f(menu, row_ix, col_ix, window, cx),
+            None => match table.upgrade() {
+                Some(table) => {
+                    let delegate = table.read(cx).delegate();
+                    let menu = delegate.copy_value_item(menu, row_ix, col_ix);
+                    delegate.copy_row_items(menu, row_ix)
+                }
+                None => menu,
+            },
+        })
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {
@@ -253,10 +301,15 @@ impl TableDelegate for RowDelegate {
         self.sort_col = Some(col_ix);
         self.sort_asc = matches!(sort, ColumnSort::Ascending);
         let asc = self.sort_asc;
-        self.rows.sort_by(|a, b| {
+        let mut keyed: Vec<_> = mem::take(&mut self.row_ids)
+            .into_iter()
+            .zip(mem::take(&mut self.rows))
+            .collect();
+        keyed.sort_by(|(_, a), (_, b)| {
             let ord = a[col_ix].value.cmp_for_sort(&b[col_ix].value);
             if asc { ord } else { ord.reverse() }
         });
+        (self.row_ids, self.rows) = keyed.into_iter().unzip();
         if let Some(needle) = self.same_value_match.take()
             && let Some(raw) = self
                 .rows
@@ -283,8 +336,13 @@ pub fn replace_table_data(
     column_meta: Vec<ColumnMeta>,
     cx: &mut Context<TableState<RowDelegate>>,
 ) {
+    // The new rows are other rows, even at the same positions.
+    if state.selected_row_count(cx) > 0 {
+        state.clear_selection(cx);
+    }
     {
         let delegate = state.delegate_mut();
+        delegate.selected.clear();
         let column_meta = if column_meta.len() == columns.len() {
             column_meta
         } else {
@@ -327,6 +385,7 @@ fn apply_visibility(d: &mut RowDelegate) {
                 .collect()
         })
         .collect();
+    d.row_ids = (0..d.rows.len() as u64).collect();
     d.sort_col = None;
     if let Some((key, ascending)) = &d.server_sort_key {
         for c in &mut d.columns {
@@ -341,6 +400,19 @@ fn apply_visibility(d: &mut RowDelegate) {
             }
         }
     }
+}
+
+/// Copy the table's row selection into its delegate; see [`RowDelegate::rows_to_copy`].
+pub fn sync_selected_rows(
+    state: &mut TableState<RowDelegate>,
+    cx: &mut Context<TableState<RowDelegate>>,
+) {
+    let rows = state.selected_rows(cx);
+    let d = state.delegate_mut();
+    d.selected = rows
+        .into_iter()
+        .filter_map(|ix| d.row_ids.get(ix).copied())
+        .collect();
 }
 
 /// `(key, name, visible)` for every column, in delivery order.

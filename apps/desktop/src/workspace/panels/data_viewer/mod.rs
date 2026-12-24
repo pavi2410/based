@@ -2,7 +2,7 @@
 
 use crate::workspace::connection_health::mark_connection_lost;
 use gpui_kit::assets::IconName as AssetIcon;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

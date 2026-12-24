@@ -29,8 +29,8 @@ fn export_text(value: &Value) -> String {
     }
 }
 
-fn push_csv_field(out: &mut String, field: &str, force_quote: bool) {
-    let quote = force_quote || field.contains([',', '"', '\n', '\r']);
+fn push_field(out: &mut String, separator: char, field: &str, force_quote: bool) {
+    let quote = force_quote || field.contains([separator, '"', '\n', '\r']);
     if !quote {
         out.push_str(field);
         return;
@@ -49,22 +49,40 @@ pub fn to_csv(headers: &[String], rows: &[Vec<Cell>]) -> anyhow::Result<Vec<u8>>
         if i > 0 {
             out.push(',');
         }
-        push_csv_field(&mut out, h, false);
+        push_field(&mut out, ',', h, false);
     }
     out.push_str("\r\n");
     for row in rows {
-        for (i, cell) in row.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            if !cell.is_null() {
-                let text = export_text(&cell.value);
-                push_csv_field(&mut out, &text, text.is_empty());
-            }
-        }
+        push_row(&mut out, ',', row);
         out.push_str("\r\n");
     }
     Ok(out.into_bytes())
+}
+
+/// One row of a delimited format: NULL is an empty field, an empty string is `""`.
+fn push_row(out: &mut String, separator: char, row: &[Cell]) {
+    for (i, cell) in row.iter().enumerate() {
+        if i > 0 {
+            out.push(separator);
+        }
+        if !cell.is_null() {
+            let text = export_text(&cell.value);
+            push_field(out, separator, &text, text.is_empty());
+        }
+    }
+}
+
+/// Rows as tab-separated lines for the clipboard, without a header. Fields follow the
+/// CSV rules, so a tab or line break inside a value doesn't split the row when pasted.
+pub fn to_tsv(rows: &[Vec<Cell>]) -> String {
+    let mut out = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        push_row(&mut out, '\t', row);
+    }
+    out
 }
 
 /// Largest integer an Excel (f64) cell holds exactly.
@@ -112,21 +130,26 @@ pub fn to_xlsx(headers: &[String], rows: &[Vec<Cell>]) -> anyhow::Result<Vec<u8>
 /// Serialise tabular data to a pretty-printed JSON array of objects, keeping
 /// NULL, numbers, booleans and nested JSON typed.
 pub fn to_json(headers: &[String], rows: &[Vec<Cell>]) -> String {
-    let arr: Vec<serde_json::Value> = rows
-        .iter()
-        .map(|row| {
-            let mut obj = serde_json::Map::new();
-            for (col_ix, header) in headers.iter().enumerate() {
-                let val = row
-                    .get(col_ix)
-                    .map_or(serde_json::Value::Null, |c| c.value.to_json());
-                obj.insert(header.clone(), val);
-            }
-            serde_json::Value::Object(obj)
-        })
-        .collect();
+    let arr: Vec<serde_json::Value> = rows.iter().map(|row| row_object(headers, row)).collect();
 
     serde_json::to_string_pretty(&serde_json::Value::Array(arr)).unwrap_or_default()
+}
+
+/// One row as a pretty-printed JSON object, typed like [`to_json`].
+pub fn row_to_json(headers: &[String], row: &[Cell]) -> String {
+    serde_json::to_string_pretty(&row_object(headers, row)).unwrap_or_default()
+}
+
+/// A row keyed by column name, in column order.
+fn row_object(headers: &[String], row: &[Cell]) -> serde_json::Value {
+    let mut obj = serde_json::Map::new();
+    for (col_ix, header) in headers.iter().enumerate() {
+        let val = row
+            .get(col_ix)
+            .map_or(serde_json::Value::Null, |c| c.value.to_json());
+        obj.insert(header.clone(), val);
+    }
+    serde_json::Value::Object(obj)
 }
 
 // ── File dialog + write ───────────────────────────────────────────────────────
@@ -221,6 +244,33 @@ mod tests {
             serde_json::json!([{
                 "n": null, "e": "", "t": "NULL", "q": "a,\"b\"", "i": 42, "b": "\\xdead"
             }])
+        );
+    }
+
+    #[test]
+    fn tsv_quotes_tabs_and_line_breaks() {
+        let rows = [
+            vec![
+                Cell::text("a\tb"),
+                Cell::new(Value::Null),
+                Cell::text("x,y"),
+            ],
+            vec![
+                Cell::text("l1\nl2"),
+                Cell::text(""),
+                Cell::new(Value::Int(1)),
+            ],
+        ];
+        assert_eq!(to_tsv(&rows), "\"a\tb\"\t\tx,y\n\"l1\nl2\"\t\"\"\t1");
+    }
+
+    #[test]
+    fn a_json_row_keeps_types_and_column_order() {
+        let headers = ["z", "a"].map(String::from);
+        let row = [Cell::new(Value::Int(1)), Cell::new(Value::Null)];
+        assert_eq!(
+            row_to_json(&headers, &row),
+            "{\n  \"z\": 1,\n  \"a\": null\n}"
         );
     }
 

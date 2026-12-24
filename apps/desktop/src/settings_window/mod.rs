@@ -294,6 +294,11 @@ impl SettingsWindow {
                             )
                             .default_value(SizeToken::default().storage_key().to_string()),
                         ),
+                        SettingItem::new(
+                            "Column names in INSERT",
+                            SettingField::switch(prefs::insert_hints, prefs::set_insert_hints),
+                        )
+                        .description("Label each value of an INSERT with the column it goes to."),
                     ]),
                     SettingGroup::new().title("Tables").items(vec![
                         SettingItem::new(

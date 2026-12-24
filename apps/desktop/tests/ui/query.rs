@@ -1,5 +1,6 @@
 //! SQLite query round trip: real connection, real editor panel, real results grid.
 
+use based_desktop::app::prefs;
 use based_desktop::bindings::{FormatQuery, RunStatement};
 use based_desktop::connection::ConnectionId;
 use based_desktop::workspace::panels::query_editor::{HoldReason, QueryEditorPanel};
@@ -692,4 +693,29 @@ fn columns_of_one_name_sort_as_themselves(cx: &mut TestAppContext) {
     assert_eq!(e.finished(cx).columns, ["x", "x_2"]);
     click_sort(&e, 1, false, cx);
     assert_eq!(letters(&e, cx), "cba");
+}
+
+/// The labels the editor shows now, as `(byte offset, label)`.
+fn insert_labels(ed: &Editor, cx: &mut TestAppContext) -> Vec<(usize, String)> {
+    let hints = cx
+        .update_window(ed.win, |_, window, cx| {
+            ed.panel.update(cx, |p, cx| p.inlay_hints(window, cx))
+        })
+        .unwrap();
+    cx.foreground_executor().block_test(hints)
+}
+
+#[gpui_kit::test]
+fn insert_values_are_labelled_with_the_table_columns(cx: &mut TestAppContext) {
+    let sql = "insert into t values (3, 'alan')";
+    let (ed, _ws, _dir) = open_editor(cx, sql, false);
+    // The names come from the schema, which loads after the editor opens.
+    wait_until(cx, |cx| !insert_labels(&ed, cx).is_empty());
+    assert_eq!(
+        insert_labels(&ed, cx),
+        [(22, "id:".to_string()), (25, "name:".to_string())]
+    );
+
+    cx.update(|cx| prefs::set_insert_hints(false, cx));
+    assert!(insert_labels(&ed, cx).is_empty());
 }

@@ -2,6 +2,7 @@
 
 pub mod filter;
 pub mod history;
+pub mod insert_hints;
 pub mod lint;
 pub mod resolve;
 pub mod saved;
@@ -10,6 +11,7 @@ pub mod variables;
 pub mod write;
 
 pub use history::{HistoryEntry, MAX_HISTORY_PER_CONNECTION, QueryHistory, RunOutcome};
+pub use insert_hints::{InsertHint, insert_hints};
 pub use lint::{Lint, Severity, syntax_lints};
 pub use resolve::{ResolveError, VariableContext, resolve_query};
 pub use saved::{SavedQueries, SavedQuery};

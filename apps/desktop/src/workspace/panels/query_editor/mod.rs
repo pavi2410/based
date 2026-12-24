@@ -1,6 +1,7 @@
 // SQL query editor shared by SQL engines via [`QuerySource`]: editor, results, messages, explain.
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -353,6 +354,14 @@ impl QueryEditorPanel {
         // Re-place the run marks when the editor scrolls or its text changes.
         cx.observe(&sql_input, |_, _, cx| cx.notify()).detach();
         panel.load_schema(cx);
+        let mut hints = prefs::insert_hints(cx);
+        cx.observe_global::<prefs::NativePreferences>(move |panel, cx| {
+            let on = prefs::insert_hints(cx);
+            if mem::replace(&mut hints, on) != on {
+                panel.sql_input.update(cx, |state, cx| state.refresh(cx));
+            }
+        })
+        .detach();
         // Keep the relative "loaded" label fresh.
         cx.spawn(async move |this, cx| {
             loop {
@@ -430,19 +439,41 @@ impl QueryEditorPanel {
             engine: self.source.engine(),
         });
         let empty = Arc::new(SchemaCache::new(self.source.engine()));
-        sql_editor::attach_sql_completion(&sql_input, empty, ai.clone(), cx);
+        sql_editor::attach_sql_schema(&sql_input, empty, ai.clone(), cx);
         cx.spawn(async move |this, cx| {
             let Ok(cache) = db::run(cx, load).await else {
                 return;
             };
             let cache = Arc::new(cache);
-            cx.update(|cx| sql_editor::attach_sql_completion(&sql_input, cache.clone(), ai, cx));
+            cx.update(|cx| sql_editor::attach_sql_schema(&sql_input, cache.clone(), ai, cx));
             let _ = this.update(cx, |p, cx| {
                 p.schema = cache;
                 p.schedule_lint(cx);
             });
         })
         .detach();
+    }
+
+    /// The hints the editor asks for now, as `(byte offset, label)`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn inlay_hints(&self, window: &mut Window, cx: &mut App) -> Task<Vec<(usize, String)>> {
+        let editor = self.sql_input.read(cx);
+        let text = editor.text().clone();
+        let Some(provider) = editor.lsp().inlay_hint_provider.clone() else {
+            return Task::ready(Vec::new());
+        };
+        let hints = provider.inlay_hints(&text, 0..text.len(), window, cx);
+        cx.background_spawn(async move {
+            let hints = hints.await.unwrap_or_default();
+            let label = |hint: lsp_types::InlayHint| match hint.label {
+                lsp_types::InlayHintLabel::String(s) => s,
+                lsp_types::InlayHintLabel::LabelParts(_) => String::new(),
+            };
+            hints
+                .into_iter()
+                .map(|h| (text.position_to_offset(&h.position), label(h)))
+                .collect()
+        })
     }
 
     pub(crate) fn connection_id(&self) -> &ConnectionId {

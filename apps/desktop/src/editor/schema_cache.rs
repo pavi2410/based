@@ -139,6 +139,16 @@ impl SchemaCache {
         matches(true).or_else(|| matches(false))
     }
 
+    /// Like [`find_by_name`](Self::find_by_name), but `None` when the name fits several
+    /// tables (same name in two schemas), so the caller never shows the wrong one.
+    pub fn find_only(&self, name: &str) -> Option<&Relation> {
+        let found = self.find_by_name(name)?;
+        let qualified = split_dotted(name).len() > 1;
+        let label = found.label().to_lowercase();
+        let same_name = |o: &&Relation| o.label().to_lowercase() == label;
+        (qualified || self.objects.iter().filter(same_name).count() == 1).then_some(found)
+    }
+
     /// Column names on `table_name` matching `prefix` (case-insensitive).
     pub fn complete_columns(&self, table_name: &str, prefix: &str) -> Vec<&DbColumn> {
         let lower = unquote(prefix).to_lowercase();
@@ -196,6 +206,20 @@ mod tests {
     fn splits_quoted_dotted_names() {
         assert_eq!(split_dotted("\"a.b\".c"), vec!["a.b", "c"]);
         assert!(sample_cache().find_by_name("\"docs\"").is_some());
+    }
+
+    #[test]
+    fn find_only_refuses_a_name_in_two_schemas() {
+        let mut cache = SchemaCache::new(EngineKind::Postgres);
+        for schema in ["public", "audit"] {
+            cache.objects.push(Relation {
+                object: DbObject::new(Some(schema.into()), "users", ObjectKind::Table),
+                columns: vec![],
+            });
+        }
+        assert!(cache.find_only("users").is_none());
+        let found = cache.find_only("audit.users").expect("qualified name");
+        assert_eq!(found.object.schema.as_deref(), Some("audit"));
     }
 
     #[test]

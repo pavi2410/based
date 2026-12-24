@@ -38,11 +38,13 @@ pub(super) fn default_true() -> bool {
 
 mod ai;
 mod appearance;
+mod editor;
 mod table;
 mod update;
 
 pub use ai::*;
 pub use appearance::*;
+pub use editor::*;
 pub use table::*;
 pub use update::*;
 
@@ -62,6 +64,9 @@ pub struct NativePreferences {
     pub page_size: u64,
     #[serde(default = "default_query_timeout_secs")]
     pub query_timeout_secs: u32,
+    /// Show column names before the values of an `INSERT` in SQL editors.
+    #[serde(default = "default_true")]
+    pub insert_hints: bool,
     #[serde(default)]
     pub table_prefs: TablePreferences,
     #[serde(default)]
@@ -87,6 +92,7 @@ impl Default for NativePreferences {
             chrome: Chrome::default(),
             page_size: DEFAULT_PAGE_SIZE,
             query_timeout_secs: DEFAULT_QUERY_TIMEOUT_SECS,
+            insert_hints: true,
             table_prefs: TablePreferences::default(),
             update: UpdatePreferences::default(),
             ai: AiPreferences::default(),

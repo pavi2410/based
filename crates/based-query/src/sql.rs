@@ -36,38 +36,56 @@ struct Lexed {
     tail: Option<usize>,
 }
 
-/// Byte offsets of each line's start, so (line, column) → byte stays within one line.
-struct LineStarts(Vec<usize>);
+/// Turns 1-based (line, char column) positions into byte offsets. Positions that
+/// move forward cost only the text between them, so a long line stays linear.
+struct Offsets<'a> {
+    text: &'a str,
+    line_starts: Vec<usize>,
+    /// The last position asked for, and its offset.
+    last: (u64, u64, usize),
+}
 
-impl LineStarts {
-    fn new(text: &str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        Self(starts)
+impl<'a> Offsets<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut line_starts = vec![0];
+        line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        Self {
+            text,
+            line_starts,
+            last: (1, 1, 0),
+        }
     }
 
-    fn offset(&self, text: &str, line: u64, column: u64) -> usize {
-        let line = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
-        let Some(&start) = self.0.get(line) else {
-            return text.len();
+    fn at(&mut self, Location { line, column }: Location) -> usize {
+        let column = column.max(1);
+        let (from_column, from) = match self.last {
+            (l, c, offset) if l == line && c <= column => (c, offset),
+            _ => {
+                let ix = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+                let Some(&start) = self.line_starts.get(ix) else {
+                    return self.text.len();
+                };
+                (1, start)
+            }
         };
-        let col = usize::try_from(column.saturating_sub(1)).unwrap_or(usize::MAX);
-        let rest = &text[start..];
-        start + rest.char_indices().nth(col).map_or(rest.len(), |(i, _)| i)
+        let skip = usize::try_from(column - from_column).unwrap_or(usize::MAX);
+        let rest = &self.text[from..];
+        let offset = from + rest.char_indices().nth(skip).map_or(rest.len(), |(i, _)| i);
+        self.last = (line, column, offset);
+        offset
     }
 }
 
 fn lex(script: &str, engine: EngineKind) -> Lexed {
     let dialect = dialect(engine);
     let with_ranges = |text: &str| {
-        let lines = LineStarts::new(text);
+        let mut offsets = Offsets::new(text);
         Tokenizer::new(dialect.as_ref(), text)
             .tokenize_with_location()
             .map(|toks| {
                 toks.into_iter()
                     .map(|t| {
-                        let at = |l: Location| lines.offset(text, l.line, l.column);
-                        let (start, end) = (at(t.span.start), at(t.span.end));
+                        let (start, end) = (offsets.at(t.span.start), offsets.at(t.span.end));
                         (t.token, start..end.max(start))
                     })
                     .collect::<Vec<_>>()
@@ -76,9 +94,7 @@ fn lex(script: &str, engine: EngineKind) -> Lexed {
     match with_ranges(script) {
         Ok(tokens) => Lexed { tokens, tail: None },
         Err(e) => {
-            let at = LineStarts::new(script)
-                .offset(script, e.location.line, e.location.column)
-                .min(script.len());
+            let at = Offsets::new(script).at(e.location).min(script.len());
             // Where the error points is the start of the unterminated construct
             // for strings, but the end of the text for comments and `$$` bodies.
             // Keep the longest prefix that lexes cleanly and ends at a top-level
@@ -111,6 +127,11 @@ fn lex(script: &str, engine: EngineKind) -> Lexed {
             }
         }
     }
+}
+
+/// The tokens of `text` with their byte ranges, up to an unterminated string or comment.
+pub(crate) fn token_ranges(text: &str, engine: EngineKind) -> Vec<(Token, Range<usize>)> {
+    lex(text, engine).tokens
 }
 
 fn is_comment(t: &Token) -> bool {

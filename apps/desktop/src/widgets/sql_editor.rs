@@ -12,6 +12,7 @@ use gpui_kit::{App, Entity, IntoElement, ParentElement, Window, div, prelude::*,
 
 use crate::app::prefs;
 use crate::editor::SchemaCache;
+use crate::editor::insert_hints::InsertHintProvider;
 use crate::editor::sql_completion::{InlineAi, SqlCompletionProvider};
 
 pub fn new_code_input(
@@ -36,16 +37,20 @@ pub fn new_sql_input(initial: &str, window: &mut Window, cx: &mut App) -> Entity
     new_code_input("sql", initial, window, cx)
 }
 
-/// Attach schema-aware SQL completions to an existing SQL input.
-pub fn attach_sql_completion(
+/// Attach schema-aware completions and `INSERT` column labels to an existing SQL input.
+pub fn attach_sql_schema(
     input: &Entity<EditorState>,
     schema_cache: Arc<SchemaCache>,
     ai: Option<InlineAi>,
     cx: &mut App,
 ) {
-    let provider: Rc<dyn CompletionProvider> = SqlCompletionProvider::new(schema_cache, ai);
-    input.update(cx, |state, _| {
-        state.lsp_mut().completion_provider = Some(provider);
+    let provider: Rc<dyn CompletionProvider> = SqlCompletionProvider::new(schema_cache.clone(), ai);
+    input.update(cx, |state, cx| {
+        let lsp = state.lsp_mut();
+        lsp.completion_provider = Some(provider);
+        lsp.inlay_hint_provider = Some(InsertHintProvider::new(schema_cache));
+        // The text did not change, so ask for the hints again.
+        state.refresh(cx);
     });
 }
 

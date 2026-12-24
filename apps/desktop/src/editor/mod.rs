@@ -4,6 +4,7 @@
 //! LSP/autocomplete features share this layer.
 
 pub mod error_locate;
+pub mod insert_hints;
 pub mod lint;
 pub mod redis_completion;
 pub mod schema_cache;

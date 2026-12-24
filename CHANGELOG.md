@@ -5,6 +5,7 @@
 ### Added
 - Result grids: select several rows from the strip on their left (⌘/Ctrl-click, Shift-click) and copy them as TSV or JSON. Query results and MongoDB documents get the right-click copy menu too.
 - Result grids: Shift-click a sort arrow to sort by several columns. Table viewers sort the whole table in the database.
+- SQL editor: each value of an `INSERT … VALUES` is labelled with the column it goes to. Turn it off in Settings → Appearance → Query editor.
 - Connection form: a missing host, file or URL, or a port that isn't one, is marked on its field and stops Test, Connect and Save.
 
 ### Fixed

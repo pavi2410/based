@@ -5,6 +5,7 @@ impl ConnectionWizardPanel {
     pub(super) fn postgres_fields(&self, v: Div, muted: Hsla, cx: &Context<Self>) -> Div {
         v.child(
             h_flex()
+                .items_start()
                 .gap_2()
                 .child(labeled_field(
                     "Host",
@@ -98,6 +99,7 @@ impl ConnectionWizardPanel {
         .when(self.ssh_enabled, |v| {
             v.child(
                 h_flex()
+                    .items_start()
                     .gap_2()
                     .child(labeled_field(
                         "SSH host",

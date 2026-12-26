@@ -141,8 +141,8 @@ fn normalize_rfc3339(s: &str) -> Option<String> {
     if date.len() != 10 || rest.len() < 8 {
         return None;
     }
-    let clock = &rest[..8];
-    let mut tail = &rest[8..];
+    let clock = rest.get(..8)?; // swallow multi-byte character errors
+    let mut tail = rest.get(8..)?;
     let mut frac = String::new();
     if let Some(after_dot) = tail.strip_prefix('.') {
         let digits = after_dot.chars().take_while(|c| c.is_ascii_digit()).count();
@@ -258,6 +258,11 @@ mod tests {
         assert!(parse_datetime_cell("NULL").is_none());
         assert!(parse_datetime_cell("infinity").is_none());
         assert!(parse_datetime_cell("not a date").is_none());
+    }
+
+    #[test]
+    fn parse_rejects_non_ascii_time_without_panicking() {
+        assert!(parse_datetime_cell("12.12.2026 18:40:1п").is_none());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Opening a SQLite file from outside the app (`based file.db`, a double-click).
+//! Opening a SQLite file from outside the app (`based file.db`, a double-click, a drop).
 
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,10 @@ use based_desktop::workspace::{Workspace, Workspaces};
 use futures::channel::mpsc;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Task, TestAppContext};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, ExternalPaths, FileDropEvent, InputEvent as _, Task,
+    TestAppContext, point, px,
+};
 
 use crate::common::{
     connect_sqlite_and_open, info, init_app, no_project_env, open_window, open_workspace,
@@ -250,4 +253,60 @@ fn files_that_fail_together_share_one_dialog(cx: &mut TestAppContext) {
         cx.simulate_prompt_answer("OK");
         assert!(!cx.has_pending_prompt());
     }
+}
+
+/// Drag `paths` in from the file manager and let go in the middle of `win`.
+fn drop_files(win: AnyWindowHandle, paths: &[&Path], cx: &mut TestAppContext) {
+    let position = point(px(400.), px(300.));
+    let paths = ExternalPaths(paths.iter().map(|p| p.to_path_buf()).collect());
+    for event in [
+        FileDropEvent::Entered { position, paths },
+        FileDropEvent::Pending { position },
+        FileDropEvent::Submit { position },
+    ] {
+        cx.update_window(win, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(event.to_platform_input(), cx);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn dropped_files_open(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.db"), dir.path().join("b.db"));
+    seed_sqlite(&a, &["CREATE TABLE t (x INTEGER)"]);
+    seed_sqlite(&b, &["CREATE TABLE t (x INTEGER)"]);
+    let (win, ws) = open_workspace(cx);
+
+    drop_files(win, &[&a, &b], cx);
+    wait_until(cx, |cx| live(&ws, cx) == 2);
+    assert!(!has_error(win, cx));
+}
+
+#[gpui_kit::test]
+fn a_dropped_file_opens_in_the_window_under_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("a.db");
+    seed_sqlite(&db, &["CREATE TABLE t (x INTEGER)"]);
+    let (back, behind) = open_workspace(cx);
+    let (front, active) = open_window(cx, no_project_env());
+    cx.update_window(front, |_, window, _| window.activate_window())
+        .unwrap();
+    settle(cx);
+
+    drop_files(back, &[&db], cx);
+    wait_until(cx, |cx| live(&behind, cx) == 1);
+    assert_eq!(live(&active, cx), 0);
+}
+
+#[gpui_kit::test]
+fn a_dropped_folder_is_an_error(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (win, ws) = open_workspace(cx);
+
+    drop_files(win, &[dir.path()], cx);
+    wait_until(cx, |cx| has_error(win, cx));
+    assert_eq!(live(&ws, cx), 0);
 }

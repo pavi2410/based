@@ -1,5 +1,5 @@
-//! Opening SQLite files from outside the app: `based file.db`, or a double-click
-//! in the file manager.
+//! Opening SQLite files from outside the app: `based file.db`, a double-click in
+//! the file manager, or a drop on a window.
 //!
 //! Linux and Windows pass the file as an argument; macOS sends a `file://` URL,
 //! possibly before the first window exists. Both go through one queue, drained in
@@ -85,22 +85,38 @@ pub fn open_queued(first_window: Task<()>, queue: UnboundedReceiver<PathBuf>, cx
 /// Connect to each SQLite database in the active window, or switch to the window
 /// that already has it open. One dialog reports all that failed.
 pub fn open_files(paths: Vec<PathBuf>, cx: &mut App) -> Task<()> {
+    open_all(None, paths, cx)
+}
+
+/// [`open_files`], but in `window`: one dropped on need not be the active one.
+pub fn open_files_in(window: WindowId, paths: Vec<PathBuf>, cx: &mut App) -> Task<()> {
+    open_all(Some(window), paths, cx)
+}
+
+fn open_all(target: Option<WindowId>, paths: Vec<PathBuf>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let mut errors = Vec::new();
         for path in paths {
-            if let Err(err) = connect_file(path, cx).await {
+            if let Err(err) = connect_file(target, path, cx).await {
                 log::warn!("open file failed: {err:#}");
                 errors.push(format!("{err:#}"));
             }
         }
         if !errors.is_empty() {
-            cx.update(|cx| show_errors(&errors, cx));
+            cx.update(|cx| show_errors(target, &errors, cx));
         }
     })
 }
 
-fn show_errors(errors: &[String], cx: &mut App) {
-    let Some(ws) = Workspaces::active(cx) else {
+/// The workspace in `target`, else the active one.
+fn workspace(target: Option<WindowId>, cx: &App) -> Option<Entity<Workspace>> {
+    target
+        .and_then(|window| Workspaces::for_window_id(window, cx))
+        .or_else(|| Workspaces::active(cx))
+}
+
+fn show_errors(target: Option<WindowId>, errors: &[String], cx: &mut App) {
+    let Some(ws) = workspace(target, cx) else {
         return;
     };
     let (title, detail) = error_text(errors);
@@ -124,7 +140,11 @@ fn error_text(errors: &[String]) -> (String, String) {
     (title, lines.join("\n"))
 }
 
-async fn connect_file(path: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
+async fn connect_file(
+    target: Option<WindowId>,
+    path: PathBuf,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<()> {
     let checked = path.clone();
     let canonical = db::run(cx, async move {
         Ok(spawn_blocking(move || check_database_file(&checked)).await??)
@@ -144,16 +164,17 @@ async fn connect_file(path: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
         .update(|cx| open_connection(config.clone(), cx))
         .await
         .map_err(|err| anyhow::anyhow!(err.display_message()))?;
-    cx.update(|cx| attach(&canonical, config, opened, cx))
+    cx.update(|cx| attach(target, &canonical, config, opened, cx))
 }
 
 fn attach(
+    target: Option<WindowId>,
     canonical: &Path,
     config: ConnectionConfig,
     opened: OpenedConnection,
     cx: &mut App,
 ) -> anyhow::Result<()> {
-    let Some(ws) = Workspaces::active(cx) else {
+    let Some(ws) = workspace(target, cx) else {
         if let OpenedConnection::Sqlite(conn) = opened {
             db::close_sqlite_pool(conn.pool);
         }

@@ -18,6 +18,7 @@ use crate::bindings::{
 };
 
 use super::chrome::{
+    file_drop::render_file_drop,
     layout,
     left_pane::LeftPane,
     panes::{history_pane::render_history_pane, saved_pane::render_saved_pane},
@@ -279,6 +280,7 @@ impl Render for Workspace {
                     cx,
                 ))
             })
+            .child(render_file_drop(self.window_id, cx))
     }
 }
 

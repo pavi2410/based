@@ -89,6 +89,14 @@ impl ConnectionTree {
         cx.notify();
     }
 
+    /// Switch the sidebar to `conn_id`. Tabs stay as they are.
+    pub(crate) fn select_connection(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
+        self.selected_connection = Some(conn_id.clone());
+        self.selected_object = None;
+        self.content_rail_expanded = true;
+        cx.notify();
+    }
+
     /// The live registry entry for `id`, wherever it sits in the list now.
     pub(crate) fn entry(&self, id: &ConnectionId, cx: &App) -> Option<Entity<ConnectionEntry>> {
         self.registry.read(cx).get(id, cx).cloned()

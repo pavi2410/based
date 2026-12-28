@@ -207,7 +207,13 @@ fn show_if_open(canonical: &Path, cx: &mut App) -> bool {
     let focused = in_window(&ws, cx, |ws, window, cx| {
         ws.focus_connection_tab(&id, window, cx)
     });
-    if focused != Some(true) {
+    if focused == Some(true) {
+        let tree = ws.read(cx).connection_tree().clone();
+        tree.update(cx, |tree, cx| {
+            tree.select_connection(&id, cx);
+            tree.set_connection_expanded(&id, true, cx);
+        });
+    } else {
         show_catalog(&ws, &id, cx);
     }
     activate_window(window, cx);

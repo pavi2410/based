@@ -62,6 +62,17 @@ fn active_label(ws: &Entity<Workspace>, cx: &mut TestAppContext) -> Option<Strin
     })
 }
 
+/// The label of the connection the sidebar shows.
+fn sidebar_label(ws: &Entity<Workspace>, cx: &mut TestAppContext) -> Option<String> {
+    ws.read_with(cx, |ws, cx| {
+        let entry = ws
+            .connection_tree()
+            .read(cx)
+            .selected_connection_entry(cx)?;
+        Some(entry.read(cx).label.clone())
+    })
+}
+
 fn tab_count(ws: &Entity<Workspace>, cx: &mut TestAppContext) -> usize {
     ws.read_with(cx, |ws, cx| ws.tab_manager().read(cx).tabs.len())
 }
@@ -161,6 +172,7 @@ fn a_file_already_connected_is_brought_to_the_front(cx: &mut TestAppContext) {
 
     open(&a, cx);
     assert_eq!(active_label(&ws, cx).as_deref(), Some("saved-a"));
+    assert_eq!(sidebar_label(&ws, cx).as_deref(), Some("saved-a"));
     assert_eq!(live(&ws, cx), 2);
 }
 

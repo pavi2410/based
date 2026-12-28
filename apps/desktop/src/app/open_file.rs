@@ -4,6 +4,7 @@
 //! Linux and Windows pass the file as an argument; macOS sends a `file://` URL,
 //! possibly before the first window exists. Both go through one queue, drained in
 //! order once that window is up, so opening the same file twice finds the first.
+//! Files that arrive together share one error dialog.
 
 use std::env;
 use std::ffi::OsStr;
@@ -26,6 +27,12 @@ use crate::db;
 use crate::sqlite::SqliteConfig;
 use crate::workspace::wizard_logic::save_label_from_config;
 use crate::workspace::{Workspace, Workspaces, notify};
+
+/// How many queued files are opened as one batch. Its buffer is allocated up front.
+const MAX_BATCH: usize = 256;
+
+/// How many files the error dialog names.
+const MAX_ERRORS: usize = 5;
 
 /// The files named on the command line, as absolute paths. Flags are skipped.
 pub fn paths_from_args() -> Vec<PathBuf> {
@@ -64,25 +71,57 @@ pub fn path_from_url(url: &str) -> Option<PathBuf> {
 }
 
 /// Open the files `queue` delivers, one at a time, once `first_window` is up.
-pub fn open_queued(first_window: Task<()>, mut queue: UnboundedReceiver<PathBuf>, cx: &mut App) {
+pub fn open_queued(first_window: Task<()>, queue: UnboundedReceiver<PathBuf>, cx: &mut App) {
     cx.spawn(async move |cx| {
         first_window.await;
-        while let Some(path) = queue.next().await {
-            cx.update(|cx| open_file(path, cx)).await;
+        let mut batches = queue.ready_chunks(MAX_BATCH);
+        while let Some(paths) = batches.next().await {
+            cx.update(|cx| open_files(paths, cx)).await;
         }
     })
     .detach();
 }
 
-/// Connect to the SQLite database at `path` in the active window, or switch to
-/// the window that already has it open. Failures show as a notification.
-pub fn open_file(path: PathBuf, cx: &mut App) -> Task<()> {
+/// Connect to each SQLite database in the active window, or switch to the window
+/// that already has it open. One dialog reports all that failed.
+pub fn open_files(paths: Vec<PathBuf>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
-        if let Err(err) = connect_file(path, cx).await {
-            log::warn!("open file failed: {err:#}");
-            cx.update(|cx| notify::push_error(cx, "Couldn't open file", format!("{err:#}")));
+        let mut errors = Vec::new();
+        for path in paths {
+            if let Err(err) = connect_file(path, cx).await {
+                log::warn!("open file failed: {err:#}");
+                errors.push(format!("{err:#}"));
+            }
+        }
+        if !errors.is_empty() {
+            cx.update(|cx| show_errors(&errors, cx));
         }
     })
+}
+
+fn show_errors(errors: &[String], cx: &mut App) {
+    let Some(ws) = Workspaces::active(cx) else {
+        return;
+    };
+    let (title, detail) = error_text(errors);
+    let window = ws.read(cx).window_id();
+    activate_window(window, cx);
+    in_window(&ws, cx, |_, window, cx| {
+        notify::alert_error(title, detail, window, cx);
+    });
+}
+
+/// The dialog's title and text. A long list is cut short to keep it on screen.
+fn error_text(errors: &[String]) -> (String, String) {
+    let title = match errors.len() {
+        1 => "Couldn't open file".to_string(),
+        n => format!("Couldn't open {n} files"),
+    };
+    let mut lines = errors[..errors.len().min(MAX_ERRORS)].to_vec();
+    if errors.len() > MAX_ERRORS {
+        lines.push(format!("And {} more.", errors.len() - MAX_ERRORS));
+    }
+    (title, lines.join("\n"))
 }
 
 async fn connect_file(path: PathBuf, cx: &mut AsyncApp) -> anyhow::Result<()> {
@@ -204,6 +243,15 @@ mod tests {
 
     fn arg(arg: &str) -> Option<PathBuf> {
         path_from_arg(OsStr::new(arg), Path::new("/work"))
+    }
+
+    #[test]
+    fn a_long_error_list_is_cut_short() {
+        let errors: Vec<_> = (1..=7).map(|n| format!("{n} does not exist.")).collect();
+        let (title, detail) = error_text(&errors);
+        assert_eq!(title, "Couldn't open 7 files");
+        assert_eq!(detail.lines().count(), MAX_ERRORS + 1);
+        assert!(detail.ends_with("5 does not exist.\nAnd 2 more."));
     }
 
     #[test]

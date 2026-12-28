@@ -3,14 +3,15 @@
 use std::fs;
 use std::path::Path;
 
-use based_desktop::app::open_file::open_file;
+use based_desktop::app::open_file::{open_files, open_queued};
 use based_desktop::connection::live_connection_count;
 use based_desktop::workspace::chrome::left_pane::LeftPane;
 use based_desktop::workspace::tabs::{SessionSnapshot, SessionTab};
 use based_desktop::workspace::{Workspace, Workspaces};
+use futures::channel::mpsc;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Task, TestAppContext};
 
 use crate::common::{
     connect_sqlite_and_open, info, init_app, no_project_env, open_window, open_workspace,
@@ -19,7 +20,11 @@ use crate::common::{
 
 /// Open `path` and draw every window, so queued tabs open.
 fn open(path: &Path, cx: &mut TestAppContext) {
-    let opening = cx.update(|cx| open_file(path.to_path_buf(), cx));
+    open_all(&[path], cx);
+}
+
+fn open_all(paths: &[&Path], cx: &mut TestAppContext) {
+    let opening = cx.update(|cx| open_files(paths.iter().map(|p| p.to_path_buf()).collect(), cx));
     cx.foreground_executor().block_test(opening);
     settle(cx);
     for win in cx.update(|cx| cx.windows()) {
@@ -34,9 +39,14 @@ fn live(ws: &Entity<Workspace>, cx: &mut TestAppContext) -> usize {
     cx.update(|cx| live_connection_count(&registry, cx))
 }
 
-fn notices(win: AnyWindowHandle, cx: &mut TestAppContext) -> usize {
-    cx.update_window(win, |_, window, cx| window.notifications(cx).len())
-        .unwrap()
+/// Whether an error dialog is up: a native one, or on Linux Based's own.
+fn has_error(win: AnyWindowHandle, cx: &mut TestAppContext) -> bool {
+    if cfg!(target_os = "linux") {
+        cx.update_window(win, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    } else {
+        cx.has_pending_prompt()
+    }
 }
 
 /// The connection label of the active tab.
@@ -63,7 +73,7 @@ fn a_file_opens_connected_with_a_tab(cx: &mut TestAppContext) {
     open(&db, cx);
     assert_eq!(live(&ws, cx), 1);
     assert_eq!(active_label(&ws, cx).as_deref(), Some("northwind"));
-    assert_eq!(notices(win, cx), 0);
+    assert!(!has_error(win, cx));
 }
 
 #[gpui_kit::test]
@@ -121,7 +131,7 @@ fn the_same_file_twice_before_a_redraw_opens_one_tab(cx: &mut TestAppContext) {
     let (_win, ws) = open_workspace(cx);
 
     for _ in 0..2 {
-        let opening = cx.update(|cx| open_file(db.clone(), cx));
+        let opening = cx.update(|cx| open_files(vec![db.clone()], cx));
         cx.foreground_executor().block_test(opening);
     }
     open(&db, cx);
@@ -187,7 +197,7 @@ fn a_missing_file_is_an_error_and_is_not_created(cx: &mut TestAppContext) {
     let (win, ws) = open_workspace(cx);
 
     open(&db, cx);
-    assert_eq!(notices(win, cx), 1);
+    assert!(has_error(win, cx));
     assert_eq!(live(&ws, cx), 0);
     assert!(!db.exists());
 }
@@ -200,6 +210,44 @@ fn a_file_that_is_not_sqlite_is_an_error(cx: &mut TestAppContext) {
     let (win, ws) = open_workspace(cx);
 
     open(&text, cx);
-    assert_eq!(notices(win, cx), 1);
+    assert!(has_error(win, cx));
     assert_eq!(live(&ws, cx), 0);
+}
+
+#[gpui_kit::test]
+fn queued_files_open_as_they_arrive(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.db"), dir.path().join("b.db"));
+    seed_sqlite(&a, &["CREATE TABLE t (x INTEGER)"]);
+    seed_sqlite(&b, &["CREATE TABLE t (x INTEGER)"]);
+    let (_win, ws) = open_workspace(cx);
+    let (files, queue) = mpsc::unbounded();
+    files.unbounded_send(a).unwrap();
+    cx.update(|cx| open_queued(Task::ready(()), queue, cx));
+    wait_until(cx, |cx| live(&ws, cx) == 1);
+
+    files.unbounded_send(b).unwrap();
+    wait_until(cx, |cx| live(&ws, cx) == 2);
+}
+
+#[gpui_kit::test]
+fn files_that_fail_together_share_one_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("good.db");
+    seed_sqlite(&db, &["CREATE TABLE t (x INTEGER)"]);
+    let (win, ws) = open_workspace(cx);
+
+    open_all(
+        &[&dir.path().join("a.db"), &db, &dir.path().join("b.db")],
+        cx,
+    );
+    assert_eq!(live(&ws, cx), 1, "the good file still opens");
+    assert!(has_error(win, cx));
+    if !cfg!(target_os = "linux") {
+        let (title, detail) = cx.pending_prompt().unwrap();
+        assert_eq!(title, "Couldn't open 2 files");
+        assert!(detail.contains("a.db") && detail.contains("b.db"));
+        cx.simulate_prompt_answer("OK");
+        assert!(!cx.has_pending_prompt());
+    }
 }

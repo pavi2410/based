@@ -6,7 +6,7 @@ use gpui_kit::component::{
     h_flex,
     notification::Notification,
 };
-use gpui_kit::{App, Global, IntoElement, SharedString, prelude::*, px};
+use gpui_kit::{App, Global, IntoElement, PromptLevel, SharedString, Window, prelude::*, px};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,25 @@ pub fn push_notification(app: &mut App, note: Notification) -> bool {
 
 pub fn push_error(app: &mut App, title: impl Into<SharedString>, message: impl Into<SharedString>) {
     push_notification(app, Notification::error(message).title(title));
+}
+
+/// An error the user has to dismiss, for something they just asked for. A native
+/// dialog, except on Linux, where GPUI has none and draws an unthemed box instead.
+pub fn alert_error(
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (title, detail) = (title.into(), detail.into());
+    if cfg!(target_os = "linux") {
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert.title(title.clone()).description(detail.clone())
+        });
+    } else {
+        // There is only OK to press, so nothing waits for the answer.
+        drop(window.prompt(PromptLevel::Warning, &title, Some(&detail), &["OK"], cx));
+    }
 }
 
 /// Critical: database unreachable, auth failure, etc. Stays until the user dismisses it.

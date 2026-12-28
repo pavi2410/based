@@ -61,6 +61,7 @@ based/
 │   ├── based-postgres/   # Postgres config + sqlx execution (no UI)
 │   ├── based-sqlite/     # SQLite config + sqlx execution (no UI)
 │   ├── based-mongo/      # MongoDB config + document mutations (no UI)
+│   ├── based-instance/   # One running copy per profile (lock + local socket/pipe)
 │   ├── based-ssh/        # SSH local-forward tunnel in front of an engine
 │   ├── based-storage/    # SQLite WAL metadata store + keychain secret boundary
 │   └── based-workspace/  # Workspace/collection/environment models + template resolution
@@ -70,7 +71,7 @@ based/
 └── mise.toml
 ```
 
-**Crate dependency rule:** `based-core` has no sqlx/GPUI. `based-query` and `based-workspace` depend on `based-core`. `based-project` owns parsing/loading of the `.based/` format. `based-ssh` provides tunnels used by engine connections. `based-storage` owns local SQLite metadata (WAL) and OS keychain secrets. Engine crates (`based-postgres`, `based-sqlite`, `based-mongo`) hold sqlx/driver logic only. `desktop` depends on all of them and owns GPUI entities (`ConnectionRegistry`, connection panels).
+**Crate dependency rule:** `based-core` has no sqlx/GPUI. `based-query` and `based-workspace` depend on `based-core`. `based-project` owns parsing/loading of the `.based/` format. `based-ssh` provides tunnels used by engine connections. `based-instance` holds the one-copy-per-profile lock and passes a later launch's files to the running copy. `based-storage` owns local SQLite metadata (WAL) and OS keychain secrets. Engine crates (`based-postgres`, `based-sqlite`, `based-mongo`) hold sqlx/driver logic only. `desktop` depends on all of them and owns GPUI entities (`ConnectionRegistry`, connection panels).
 
 ## Desktop module layers
 

@@ -5,6 +5,7 @@ mod close;
 mod common;
 mod grid;
 mod inbox;
+mod instance;
 mod open_file;
 mod palette;
 mod project;

@@ -23,10 +23,21 @@ pub fn resolve_project_root(path: &Path, personal: &Path) -> Option<PathBuf> {
 /// Project root: directory containing `.based/`.
 ///
 /// Resolution order:
+/// 1. The project this launch names, see [`launch_project_root`]
+/// 2. Last opened project from native preferences (Dock / GUI launch)
+pub fn find_project_root(paths: &AppPaths) -> Option<PathBuf> {
+    let personal = &paths.personal_root;
+    launch_project_root(paths).or_else(|| {
+        NativePreferences::load_from(paths.prefs_path.clone())
+            .last_opened_project
+            .filter(|p| !is_under_personal_root(p, personal) && p.join(".based").is_dir())
+    })
+}
+
+/// The project this launch names:
 /// 1. `BASED_PROJECT_DIR` when set and valid
 /// 2. Ancestor walk from process cwd (terminal launch)
-/// 3. Last opened project from native preferences (Dock / GUI launch)
-pub fn find_project_root(paths: &AppPaths) -> Option<PathBuf> {
+pub fn launch_project_root(paths: &AppPaths) -> Option<PathBuf> {
     let personal = &paths.personal_root;
     if let Ok(dir) = env::var("BASED_PROJECT_DIR") {
         let p = PathBuf::from(dir);
@@ -34,14 +45,7 @@ pub fn find_project_root(paths: &AppPaths) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Ok(cwd) = env::current_dir()
-        && let Some(root) = resolve_project_root(&cwd, personal)
-    {
-        return Some(root);
-    }
-    NativePreferences::load_from(paths.prefs_path.clone())
-        .last_opened_project
-        .filter(|p| !is_under_personal_root(p, personal) && p.join(".based").is_dir())
+    resolve_project_root(&env::current_dir().ok()?, personal)
 }
 
 #[cfg(test)]

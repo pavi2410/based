@@ -4,6 +4,7 @@ use gpui_kit::App;
 
 use super::log::info as uinfo;
 use super::persist::UpdaterStateFile;
+use crate::app::instance::relaunch_args;
 use std::env;
 use std::path::PathBuf;
 use std::process;
@@ -34,7 +35,7 @@ pub fn relaunch_app() -> Result<()> {
     let exe = env::current_exe().context("current_exe")?;
     uinfo(format!("relaunch: spawning {}", exe.display()));
     process::Command::new(exe)
-        .args(env::args_os().skip(1))
+        .args(relaunch_args())
         .spawn()
         .context("relaunch spawn")?;
     Ok(())

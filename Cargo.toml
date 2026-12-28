@@ -3,6 +3,7 @@ members = [
     "apps/desktop",
     "crates/based-ai",
     "crates/based-core",
+    "crates/based-instance",
     "crates/based-mongo",
     "crates/based-postgres",
     "crates/based-project",

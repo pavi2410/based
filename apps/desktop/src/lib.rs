@@ -30,8 +30,10 @@ pub mod theme;
 pub mod widgets;
 pub mod workspace;
 
+use app::instance::{self, Requests, Startup};
 use app::open_file;
 use app::paths::AppPaths;
+use futures::FutureExt as _;
 use futures::channel::mpsc;
 use gpui_kit::App;
 use workspace::PopOutManager;
@@ -40,10 +42,18 @@ use workspace::PopOutManager;
 pub fn run() {
     app::logging::init();
 
+    let named = open_file::paths_from_args();
+    let mut instance = match instance::start(&named) {
+        Startup::Run(instance) => instance,
+        Startup::Exit => return,
+    };
+    let requests = Requests::listen(&mut instance);
+
     let (files, queue) = mpsc::unbounded();
-    for path in open_file::paths_from_args() {
+    for path in named {
         let _ = files.unbounded_send(path);
     }
+    let handed_over = files.clone();
 
     let application = gpui_kit::application().with_assets(assets::ChainedAssets::default());
     // Only macOS calls this; the callback has no `App`, hence the queue.
@@ -62,8 +72,13 @@ pub fn run() {
         cx.on_window_closed(|cx, id| app::launch::on_window_closed(id, cx))
             .detach();
 
-        let first_window = app::launch::spawn_initial_window(cx);
-        open_file::open_queued(first_window, queue, cx);
+        let first_window = app::launch::spawn_initial_window(cx).shared();
+        requests.serve(
+            cx.foreground_executor().spawn(first_window.clone()),
+            handed_over,
+            cx,
+        );
+        open_file::open_queued(cx.foreground_executor().spawn(first_window), queue, cx);
     });
 }
 

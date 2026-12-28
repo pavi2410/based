@@ -3,6 +3,7 @@
 
 pub mod aux_windows;
 pub mod chrome;
+pub mod instance;
 pub mod launch;
 pub mod logging;
 pub mod open_file;

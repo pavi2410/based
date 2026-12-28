@@ -841,6 +841,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "based-instance"
+version = "0.0.0-dev"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "based-mongo"
 version = "0.0.0-dev"
 dependencies = [
@@ -1996,6 +2009,7 @@ dependencies = [
  "anyhow",
  "based-ai",
  "based-core",
+ "based-instance",
  "based-mongo",
  "based-postgres",
  "based-project",

@@ -64,6 +64,8 @@ printf 'wait 1500\nclick label:Menu\nwait 500\nscreenshot /tmp/based.png\nquit\n
 
 Other commands include `find`, `key`, `type`, `scroll`, `drag` and `resize`; see `gpui_kit::driver`. Each run gets a throwaway profile, so your connections and settings are untouched; set `DRIVE_PROFILE=<dir>` to keep one between runs and `BASED_PROJECT_DIR=<dir>` to open a project. The `driver` feature does nothing in release builds.
 
+On Linux and Windows a second launch hands its files or project to the copy already running on the same profile and exits, so `mise run dev` shows an installed Based if one is running. macOS does this itself; set `BASED_SINGLE_INSTANCE=1` on a debug build to try ours there.
+
 A headless CLI is planned but does not exist yet; don't reference `apps/cli` or `-p cli`.
 
 UI-free logic lives in `crates/` (no GPUI dependency):
@@ -76,6 +78,7 @@ UI-free logic lives in `crates/` (no GPUI dependency):
 | `based-workspace` | Workspace/collection/environment models, template resolution |
 | `based-storage` | Local SQLite metadata store (WAL) + keychain secret boundary |
 | `based-postgres` / `based-sqlite` / `based-mongo` / `based-redis` | Per-engine driver logic |
+| `based-instance` | One running copy per profile: lock, and handing files to the running copy |
 | `based-ssh` | SSH local-forward tunnel used in front of an engine |
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for dependency rules between layers.

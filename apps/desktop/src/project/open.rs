@@ -7,7 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     dialog::{DialogAction, DialogClose, DialogFooter},
 };
-use gpui_kit::{App, Entity, SharedString, Window, prelude::*};
+use gpui_kit::{App, Entity, SharedString, Task, Window, prelude::*};
 
 use crate::app::paths::AppPaths;
 use crate::app::prefs;
@@ -125,6 +125,11 @@ pub fn request_open_project_in_window(root: PathBuf, cx: &mut App) {
 /// Show `root` in a window of its own (this process), or focus the window that
 /// already has it.
 pub fn open_project_in_new_window(root: PathBuf, cx: &mut App) {
+    show_project_window(root, cx).detach();
+}
+
+/// Like [`open_project_in_new_window`]. Done once the window is up.
+pub fn show_project_window(root: PathBuf, cx: &mut App) -> Task<()> {
     prefs::record_opened_project(root.clone(), cx);
     let opening = launch::open_project_window(root, cx);
     cx.spawn(async move |cx| {
@@ -138,7 +143,6 @@ pub fn open_project_in_new_window(root: PathBuf, cx: &mut App) {
             });
         }
     })
-    .detach();
 }
 
 /// Show a queued project-switch dialog during render (mirrors quit flow).

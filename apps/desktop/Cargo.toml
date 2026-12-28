@@ -75,6 +75,7 @@ depends = [
 
 [dependencies]
 based-core = { path = "../../crates/based-core" }
+based-instance = { path = "../../crates/based-instance" }
 based-mongo = { path = "../../crates/based-mongo" }
 based-ai = { path = "../../crates/based-ai" }
 based-project = { path = "../../crates/based-project" }

@@ -52,10 +52,7 @@ impl Render for Workspace {
         if window.is_window_active() {
             Workspaces::note_focused(self.window_id, cx);
         }
-        if self.session.begin_restore() {
-            self.restore_session(window, cx);
-        }
-        self.drain_inbox(window, cx);
+        self.apply_requests(window, cx);
         self.ensure_home_tab(window, cx);
         let this = cx.entity().clone();
         let selected_connection = self.connection_tree.read(cx).selected_connection_entry(cx);
@@ -282,6 +279,7 @@ impl Render for Workspace {
                     cx,
                 ))
             })
+            .child(self.file_drop.clone())
     }
 }
 

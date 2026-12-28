@@ -1,5 +1,7 @@
 //! Theme, typography and density preferences.
 
+use gpui_kit::WindowAppearance;
+
 use super::*;
 
 pub(super) fn default_light_theme() -> String {
@@ -193,10 +195,20 @@ pub fn dark_theme_name(cx: &App) -> &str {
 }
 
 pub fn apply_appearance(mode: AppearanceMode, window: Option<&mut gpui_kit::Window>, cx: &mut App) {
+    // Native dialogs follow this, not the theme.
+    cx.set_window_appearance(match mode {
+        AppearanceMode::Light => Some(WindowAppearance::Light),
+        AppearanceMode::Dark => Some(WindowAppearance::Dark),
+        AppearanceMode::System => None,
+    });
     match mode {
         AppearanceMode::Light => Theme::change(ThemeMode::Light, window, cx),
         AppearanceMode::Dark => Theme::change(ThemeMode::Dark, window, cx),
-        AppearanceMode::System => Theme::sync_system_appearance(window, cx),
+        AppearanceMode::System => {
+            // On macOS the window still reports the appearance forced before this.
+            let window = window.filter(|_| !cfg!(target_os = "macos"));
+            Theme::sync_system_appearance(window, cx)
+        }
     }
     cx.update_global(|p: &mut NativePreferences, _| {
         p.appearance_mode = mode;

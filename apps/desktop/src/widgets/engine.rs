@@ -43,7 +43,7 @@ fn engine_icon_path(engine: EngineKind) -> &'static str {
 }
 
 /// Devicon colored brand mark (rasterized via `img` so fills are not mono-tinted).
-pub fn engine_icon(engine: EngineKind) -> impl IntoElement {
+pub fn engine_icon(engine: EngineKind) -> Img {
     img(engine_icon_path(engine)).size(px(16.0)).flex_shrink_0()
 }
 

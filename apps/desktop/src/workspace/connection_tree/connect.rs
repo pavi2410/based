@@ -18,9 +18,7 @@ impl ConnectionTree {
         let Some(conn_ent) = self.entry(conn_id, cx) else {
             return;
         };
-        self.selected_connection = Some(conn_id.clone());
-        self.selected_object = None;
-        self.content_rail_expanded = true;
+        self.select_connection(conn_id, cx);
 
         match conn_ent.read(cx).state {
             ConnectionState::Connecting => return,

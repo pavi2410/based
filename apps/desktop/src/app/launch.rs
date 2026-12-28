@@ -101,13 +101,12 @@ pub fn on_window_closed(window: WindowId, cx: &mut App) {
     }
 }
 
-/// Entry point after app init: open the main workspace.
-pub fn spawn_initial_window(cx: &mut App) {
+/// Entry point after app init: open the main workspace. Done once it is up.
+pub fn spawn_initial_window(cx: &mut App) -> Task<()> {
     let opening = open_main_workspace(cx);
     cx.spawn(async move |_| {
         if let Err(err) = opening.await {
             log::error!("failed to open main workspace: {err:#}");
         }
     })
-    .detach();
 }

@@ -179,6 +179,30 @@ impl Workspace {
         Some(id)
     }
 
+    /// Focus a tab of `conn_id`, keeping the active one if it is. `false` if it has none.
+    pub(crate) fn focus_connection_tab(
+        &mut self,
+        conn_id: &ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let tabs = self.tab_manager.read(cx);
+        let shows = |spec: &TabSpec| spec.conn_id() == Some(conn_id);
+        if tabs.active_tab().is_some_and(|t| shows(&t.spec)) {
+            return true;
+        }
+        let Some(spec) = tabs
+            .tabs
+            .iter()
+            .map(|t| &t.spec)
+            .find(|s| shows(s))
+            .cloned()
+        else {
+            return false;
+        };
+        self.focus_existing_tab(&spec, window, cx).is_some()
+    }
+
     /// Add `panel` to the center and track it as `spec`. Dock sync may already
     /// have registered the view, so this always counts as a new tab.
     fn dock_add_and_register_tab(

@@ -30,7 +30,9 @@ pub mod theme;
 pub mod widgets;
 pub mod workspace;
 
+use app::open_file;
 use app::paths::AppPaths;
+use futures::channel::mpsc;
 use gpui_kit::App;
 use workspace::PopOutManager;
 
@@ -38,20 +40,31 @@ use workspace::PopOutManager;
 pub fn run() {
     app::logging::init();
 
-    gpui_kit::application()
-        .with_assets(assets::ChainedAssets::default())
-        .run(move |cx| {
-            init_globals(cx);
-            if let Err(err) = storage::init(cx) {
-                log::error!("failed to open metadata store: {err:#}");
-            }
-            app::updater::init(cx);
+    let (files, queue) = mpsc::unbounded();
+    for path in open_file::paths_from_args() {
+        let _ = files.unbounded_send(path);
+    }
 
-            cx.on_window_closed(|cx, id| app::launch::on_window_closed(id, cx))
-                .detach();
+    let application = gpui_kit::application().with_assets(assets::ChainedAssets::default());
+    // Only macOS calls this; the callback has no `App`, hence the queue.
+    application.on_open_urls(move |urls| {
+        for path in urls.iter().filter_map(|url| open_file::path_from_url(url)) {
+            let _ = files.unbounded_send(path);
+        }
+    });
+    application.run(move |cx| {
+        init_globals(cx);
+        if let Err(err) = storage::init(cx) {
+            log::error!("failed to open metadata store: {err:#}");
+        }
+        app::updater::init(cx);
 
-            app::launch::spawn_initial_window(cx);
-        });
+        cx.on_window_closed(|cx, id| app::launch::on_window_closed(id, cx))
+            .detach();
+
+        let first_window = app::launch::spawn_initial_window(cx);
+        open_file::open_queued(first_window, queue, cx);
+    });
 }
 
 /// Side-effect-free app globals (themes, fonts, bindings, queues, runtime).

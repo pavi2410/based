@@ -70,6 +70,7 @@ use context::WorkspaceContext;
 use tabs::{Request, TabNavigationHistory};
 
 use chrome::{
+    file_drop::FileDropZone,
     left_pane::LeftPane,
     side_pane::{SIDE_PANE_WIDTH, SidePane},
 };
@@ -92,6 +93,7 @@ pub struct Workspace {
     connection_tree: Entity<ConnectionTree>,
     tab_manager: Entity<TabManager>,
     command_palette: Entity<CommandPalette>,
+    file_drop: Entity<FileDropZone>,
     sidebar_collapsed: bool,
     active_left_pane: LeftPane,
     /// `None` collapses the right-hand column. Defaults to Inspector to preserve the prior UX.
@@ -295,6 +297,7 @@ impl Workspace {
             connection_tree,
             tab_manager,
             command_palette,
+            file_drop: cx.new(|_| FileDropZone::new(window.window_handle().window_id())),
             sidebar_collapsed: collapsed_from(cx),
             active_left_pane: LeftPane::Browser,
             active_side_pane: None,

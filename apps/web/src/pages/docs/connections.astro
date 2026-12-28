@@ -237,6 +237,15 @@ key_passphrase = { env = "BASED_PROD_SSH_KEY_PASSPHRASE" }
     <em>not</em> write a file under <code>.based/connections/</code>. To share
     it, add a TOML file yourself (or wait for the project wizard).
   </p>
+  <h3>Open a SQLite file directly</h3>
+  <p>
+    Run <code>based path/to/file.db</code>, open a <code>.db</code>,
+    <code>.sqlite</code>, <code>.sqlite3</code> or <code>.db3</code> file with
+    Based from your file manager, or drop files on a Based window. Each
+    opens as an ephemeral connection; if the file is already open in that copy of
+    Based, its window comes to the front. On Linux, an AppImage appears in the
+    file manager only once it is integrated with your desktop.
+  </p>
   <h3>Connection tree</h3>
   <ul>
     <li>Icon rail: every connection, engine icon, state color.</li>

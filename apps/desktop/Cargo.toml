@@ -37,11 +37,11 @@ icons = [
   "assets/icon@2x.png",
 ]
 
-# Files that offer "Open with Based" (see `src/app/open_file.rs`). `.db` is left
-# out because other programs use it and the Windows installer makes Based the
-# default for every extension here. Linux goes by MIME type, one per entry.
+# Files that offer "Open with Based" (see `src/app/open_file.rs`). On Windows
+# the installer also makes Based the default, unless the user has picked an app
+# themselves. Linux goes by MIME type, one per entry.
 [[package.metadata.packager.file-associations]]
-extensions = ["sqlite", "sqlite3"]
+extensions = ["db", "sqlite", "sqlite3"]
 mime-type = "application/vnd.sqlite3"
 name = "SQLite database"
 description = "SQLite database"

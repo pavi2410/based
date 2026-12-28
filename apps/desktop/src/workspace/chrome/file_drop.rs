@@ -1,19 +1,16 @@
 //! Opens files dropped on a workspace window from the file manager.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, DragMoveEvent, ExternalPaths,
-    FontWeight, IntoElement, Render, SharedString, Window, WindowId, div, linear_color_stop,
-    linear_gradient, point, prelude::*, pulsating_between, px, white,
+    App, Context, DragMoveEvent, ExternalPaths, FontWeight, IntoElement, Render, Window, WindowId,
+    div, prelude::*, px,
 };
 
 use crate::app::open_file::open_files_in;
-use crate::app::prefs;
 use crate::connection::EngineKind;
-use crate::widgets::{engine_icon, motion};
+use crate::widgets::engine_icon;
 
 /// How many dragged files are named.
 const MAX_NAMES: usize = 3;
@@ -63,145 +60,66 @@ impl Render for FileDropZone {
     }
 }
 
-fn render_zone(files: &[PathBuf], cx: &App) -> AnyElement {
+fn render_zone(files: &[PathBuf], cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let blue = theme.blue;
-    let frame = div()
-        .absolute()
-        .inset(px(14.0))
-        .rounded(px(18.0))
-        .border_2()
-        .border_dashed()
-        .border_color(blue)
-        .bg(linear_gradient(
-            180.0,
-            linear_color_stop(blue.opacity(0.16), 0.0),
-            linear_color_stop(blue.opacity(0.03), 1.0),
-        ))
-        .with_animation(
-            "file-drop-frame",
-            Animation::new(Duration::from_millis(1800))
-                .repeat()
-                .with_easing(pulsating_between(0.55, 1.0)),
-            |frame, t| frame.opacity(t),
-        );
-    let title = div()
-        .text_2xl()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.foreground)
-        .child("Drop to open");
-    let hint = div()
-        .text_sm()
-        .text_color(theme.muted_foreground)
-        .child("SQLite databases connect right in this window");
-
-    div()
-        .size_full()
-        .relative()
-        .bg(theme.background)
-        .child(frame)
-        .child(
-            v_flex()
-                .relative()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(render_tile(files.len(), cx))
-                .child(
-                    v_flex()
-                        .pt(px(24.0))
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(motion::rise_in("file-drop-title", 1, title))
-                        .child(motion::rise_in("file-drop-hint", 2, hint)),
-                )
-                .child(div().pt(px(20.0)).child(motion::rise_in(
-                    "file-drop-names",
-                    3,
-                    render_names(files, cx),
-                ))),
-        )
-        .with_animation(
-            "file-drop-zone",
-            Animation::new(Duration::from_millis(140)),
-            |zone, t| zone.opacity(t),
-        )
-        .into_any_element()
+    div().size_full().p(px(12.0)).bg(theme.background).child(
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .rounded(theme.radius)
+            .border_2()
+            .border_dashed()
+            .border_color(theme.blue)
+            .bg(theme.blue.opacity(0.05))
+            .child(engine_icon(EngineKind::SQLite).size(px(32.0)))
+            .child(
+                div()
+                    .pt(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+                    .child("Drop to open"),
+            )
+            .child(
+                div()
+                    .pt(px(2.0))
+                    .max_w(px(560.0))
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(names(files)),
+            ),
+    )
 }
 
-/// The SQLite mark on a card, with more cards behind it for more files. White in
-/// dark themes too: the mark's feather is nearly black.
-fn render_tile(files: usize, cx: &App) -> impl IntoElement {
-    const SIZE: f32 = 96.0;
-    let blue = cx.theme().blue;
-    let border = blue.opacity(0.3);
-    let glow = BoxShadow {
-        color: blue.opacity(0.4),
-        offset: point(px(0.0), px(14.0)),
-        blur_radius: px(44.0),
-        spread_radius: px(-4.0),
-        inset: false,
-    };
-    let behind = |depth: f32| {
-        div()
-            .absolute()
-            .top(px(-9.0 * depth))
-            .left(px(9.0 * depth))
-            .right(px(9.0 * depth))
-            .h(px(SIZE / 2.0))
-            .rounded(px(20.0))
-            .border_1()
-            .border_color(border)
-            .bg(white().blend(blue.opacity(0.08 * depth)))
-    };
-    div()
-        .relative()
-        .size(px(SIZE))
-        .when(files > 2, |tile| tile.child(behind(2.0)))
-        .when(files > 1, |tile| tile.child(behind(1.0)))
-        .child(
-            h_flex()
-                .absolute()
-                .inset_0()
-                .items_center()
-                .justify_center()
-                .rounded(px(24.0))
-                .border_1()
-                .border_color(border)
-                .bg(white())
-                .shadow(vec![glow])
-                .child(engine_icon(EngineKind::SQLite).size(px(52.0))),
-        )
-        .with_animation("file-drop-tile", motion::spring_animation(), |tile, t| {
-            tile.top(px((1.0 - t) * 28.0))
+/// "a.db, b.db, c.db and 2 more"
+fn names(files: &[PathBuf]) -> String {
+    let named: Vec<_> = files
+        .iter()
+        .take(MAX_NAMES)
+        .map(|path| {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
         })
+        .collect();
+    let mut text = named.join(", ");
+    if files.len() > MAX_NAMES {
+        text.push_str(&format!(" and {} more", files.len() - MAX_NAMES));
+    }
+    text
 }
 
-fn render_names(files: &[PathBuf], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let chip = |text: SharedString| {
-        div()
-            .max_w(px(240.0))
-            .px(px(10.0))
-            .py(px(5.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_xs()
-            .text_color(theme.popover_foreground)
-            .truncate()
-            .child(text)
-    };
-    let names = files.iter().take(MAX_NAMES).map(|path| {
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        chip(name.to_string_lossy().into_owned().into())
-    });
-    h_flex()
-        .gap(px(8.0))
-        .font_family(prefs::code_font_family(cx))
-        .children(names)
-        .when(files.len() > MAX_NAMES, |row| {
-            row.child(chip(format!("+{} more", files.len() - MAX_NAMES).into()))
-        })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_files_is_cut_short() {
+        let files: Vec<PathBuf> = ["/x/a.db", "b.db", "c.db", "d.db", "e.db"]
+            .map(PathBuf::from)
+            .to_vec();
+        assert_eq!(names(&files[..1]), "a.db");
+        assert_eq!(names(&files), "a.db, b.db, c.db and 2 more");
+    }
 }

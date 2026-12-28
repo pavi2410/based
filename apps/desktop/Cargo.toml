@@ -37,6 +37,21 @@ icons = [
   "assets/icon@2x.png",
 ]
 
+# Files that offer "Open with Based" (see `src/app/open_file.rs`). `.db` is left
+# out because other programs use it and the Windows installer makes Based the
+# default for every extension here. Linux goes by MIME type, one per entry.
+[[package.metadata.packager.file-associations]]
+extensions = ["sqlite", "sqlite3"]
+mime-type = "application/vnd.sqlite3"
+name = "SQLite database"
+description = "SQLite database"
+
+[[package.metadata.packager.file-associations]]
+extensions = ["db3"]
+mime-type = "application/x-sqlite3"
+name = "SQLite database"
+description = "SQLite database"
+
 [package.metadata.packager.macos]
 minimum-system-version = "13.0"
 # Ad-hoc sign the .app bundle so Apple Silicon Gatekeeper does not treat the

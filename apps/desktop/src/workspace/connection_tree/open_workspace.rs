@@ -1,4 +1,4 @@
-use gpui_kit::{Context, Window};
+use gpui_kit::Context;
 
 use crate::connection::{AnyConnection, ConnectionId};
 use crate::workspace::Workspaces;
@@ -14,7 +14,6 @@ impl ConnectionTree {
         &mut self,
         conn_id: &ConnectionId,
         ac: &AnyConnection,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.entry(conn_id, cx).is_none() {

@@ -73,6 +73,22 @@ impl ConnectionTree {
         cx.notify();
     }
 
+    /// Show a connected entry's catalog and open its first tab now. Unlike
+    /// [`Self::queue_open_connected`], this works while the sidebar is hidden and
+    /// the tree doesn't render.
+    pub(crate) fn show_connected(&mut self, conn_id: &ConnectionId, cx: &mut Context<Self>) {
+        let Some(entry) = self.entry(conn_id, cx) else {
+            return;
+        };
+        let ConnectionState::Connected(ac) = &entry.read(cx).state else {
+            return;
+        };
+        let ac = ac.clone();
+        self.content_rail_expanded = true;
+        self.open_connected_workspace(conn_id, &ac, cx);
+        cx.notify();
+    }
+
     /// The live registry entry for `id`, wherever it sits in the list now.
     pub(crate) fn entry(&self, id: &ConnectionId, cx: &App) -> Option<Entity<ConnectionEntry>> {
         self.registry.read(cx).get(id, cx).cloned()
@@ -470,7 +486,7 @@ impl Render for ConnectionTree {
                     _ => None,
                 });
             if let Some(ac) = ac {
-                self.open_connected_workspace(&conn_id, &ac, window, cx);
+                self.open_connected_workspace(&conn_id, &ac, cx);
             }
         }
 

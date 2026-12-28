@@ -46,8 +46,17 @@ impl Workspace {
         }
     }
 
+    /// Bring back the saved session if that hasn't happened yet, then apply queued
+    /// requests. Every render does this; call it to have the tabs right away.
+    pub(crate) fn apply_requests(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        if self.session.begin_restore() {
+            self.restore_session(window, cx);
+        }
+        self.drain_inbox(window, cx);
+    }
+
     /// Apply every queued [`Request`], oldest first.
-    pub(crate) fn drain_inbox(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+    fn drain_inbox(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
         let own = window.window_handle().window_id();
         while let Some(request) = Workspaces::take_request(own, cx) {
             match request {

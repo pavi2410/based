@@ -165,7 +165,7 @@ impl ConnectionWizardPanel {
                 spawn_blocking(|| {
                     rfd::FileDialog::new()
                         .set_title("Choose SQLite database")
-                        .add_filter("SQLite", &["db", "sqlite", "sqlite3"])
+                        .add_filter("SQLite", &["db", "db3", "sqlite", "sqlite3"])
                         .pick_file()
                 })
                 .await

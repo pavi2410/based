@@ -34,7 +34,7 @@ pub fn relaunch_app() -> Result<()> {
     let exe = env::current_exe().context("current_exe")?;
     uinfo(format!("relaunch: spawning {}", exe.display()));
     process::Command::new(exe)
-        .args(env::args().skip(1))
+        .args(env::args_os().skip(1))
         .spawn()
         .context("relaunch spawn")?;
     Ok(())

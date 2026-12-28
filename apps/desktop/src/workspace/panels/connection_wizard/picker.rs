@@ -34,7 +34,7 @@ pub(super) fn engine_for_uri(input: &str) -> Option<EngineKind> {
 
 fn is_sqlite_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    [".db", ".sqlite", ".sqlite3"]
+    [".db", ".db3", ".sqlite", ".sqlite3"]
         .iter()
         .any(|ext| lower.ends_with(ext))
 }
